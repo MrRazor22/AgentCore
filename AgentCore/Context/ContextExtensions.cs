@@ -14,6 +14,15 @@ public static class ContextExtensions
         static async IAsyncEnumerable<IMessageEvent> Stream(IMessageEvent e) { yield return e; }
     }
 
+    public static IContext Add(this IContext pipeline, IContext layer)
+    {
+        ArgumentNullException.ThrowIfNull(pipeline);
+        ArgumentNullException.ThrowIfNull(layer);
+        if (pipeline is ILayer<IContext> head && layer is ILayer<IContext> next) { next.Attach(head.Inner); head.Attach(layer); return pipeline; }
+        if (layer is ILayer<IContext> l) l.Attach(pipeline);
+        return layer;
+    }
+
     public static TTarget? Find<TTarget>(this IContext? context, Action<TTarget>? configure = null) where TTarget : class
     {
         for (var curr = context; curr != null; curr = curr is ILayer<IContext> l ? l.Inner : null)

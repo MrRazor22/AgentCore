@@ -27,6 +27,15 @@ public static class ToolboxExtensions
         return toolbox;
     }
 
+    public static IToolbox Add(this IToolbox pipeline, IToolbox layer)
+    {
+        ArgumentNullException.ThrowIfNull(pipeline);
+        ArgumentNullException.ThrowIfNull(layer);
+        if (pipeline is ILayer<IToolbox> head && layer is ILayer<IToolbox> next) { next.Attach(head.Inner); head.Attach(layer); return pipeline; }
+        if (layer is ILayer<IToolbox> l) l.Attach(pipeline);
+        return layer;
+    }
+
     public static TTarget? Find<TTarget>(this IToolbox? toolbox, Action<TTarget>? configure = null) where TTarget : class
     {
         for (var curr = toolbox; curr != null; curr = curr is ILayer<IToolbox> l ? l.Inner : null)

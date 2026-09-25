@@ -1,4 +1,5 @@
 using AgentCore.Context;
+using AgentCore.Layers;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
