@@ -82,7 +82,7 @@ Console.WriteLine("\n[Scenario 5: Living Facade Hot-Reload]");
 agent4.LLM.UseTornado("claude-3-5-sonnet");
 Console.WriteLine("Switched model to claude-3-5-sonnet");
 
-agent4.Toolbox.Remove<ToolApprovalLayer>();
+agent4 = agent4.With(toolbox: t => t.Remove<ToolApprovalLayer>());
 Console.WriteLine($"Approval detached: HasApproval={agent4.Toolbox.Find<ToolApprovalLayer>() != null}");
 
 var forkedStore = await store.ForkAsync("session-beta");

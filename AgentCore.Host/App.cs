@@ -84,7 +84,7 @@ internal class App
                     });
                     break;
                 case "disable_approval":
-                    agent.Toolbox.Remove<ToolApprovalLayer>();
+                    agent = agent.With(toolbox: t => t.Remove<ToolApprovalLayer>());
                     break;
                 case "subagent_query" when !string.IsNullOrWhiteSpace(msg.Text):
                     var sub = agent.With(instructions: [new Text("You are a specialized fast researcher. Answer concisely.")], maxIterations: 5);
