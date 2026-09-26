@@ -8,12 +8,17 @@ public delegate Task<IReadOnlyList<IContent>?> ToolApprover(ToolCall call, Cance
 
 public sealed class ToolApprovalLayer(ToolApprover approver, IToolbox? inner = null) : ToolboxLayer(inner)
 {
-    private readonly ToolApprover _approver = approver ?? throw new ArgumentNullException(nameof(approver));
+    public ToolApprover Approver { get; set; } = approver ?? throw new ArgumentNullException(nameof(approver));
+
     public ToolApprovalLayer(Func<ToolCall, CancellationToken, Task<IContent?>> evaluator, IToolbox? inner = null)
         : this(async (call, ct) => (await evaluator(call, ct).ConfigureAwait(false)) is { } c ? [c] : null, inner) { }
 
     public ToolApprovalLayer(Func<ToolCall, CancellationToken, Task<bool>> prompt, IToolbox? inner = null)
         : this(async (call, ct) => await prompt(call, ct).ConfigureAwait(false) ? null : [new Text($"Execution of tool '{call.Name}' was rejected by the user.")], inner) { }
+
+    public void Configure(ToolApprover approver) => Approver = approver ?? throw new ArgumentNullException(nameof(approver));
+    public void Configure(Func<ToolCall, CancellationToken, Task<IContent?>> evaluator) => Approver = async (call, ct) => (await evaluator(call, ct).ConfigureAwait(false)) is { } c ? [c] : null;
+    public void Configure(Func<ToolCall, CancellationToken, Task<bool>> prompt) => Approver = async (call, ct) => await prompt(call, ct).ConfigureAwait(false) ? null : [new Text($"Execution of tool '{call.Name}' was rejected by the user.")];
 
     public override async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
         IReadOnlyList<ToolCall> calls,
@@ -23,7 +28,7 @@ public sealed class ToolApprovalLayer(ToolApprover approver, IToolbox? inner = n
 
         foreach (var call in calls)
         {
-            var denial = await _approver(call, ct).ConfigureAwait(false);
+            var denial = await Approver(call, ct).ConfigureAwait(false);
             if (denial is { Count: > 0 })
             {
                 yield return new MessageStart(Role.Tool, Id: call.Id);

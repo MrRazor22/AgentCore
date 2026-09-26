@@ -23,31 +23,11 @@ public static class ContextLayerExtensions
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(store);
-        return context.Remove<ChatPersistenceLayer>().Add(new ChatPersistenceLayer(store, walStore));
-    }
-
-    public static async Task<IContext> ForkSessionAsync(
-        this IContext context,
-        string storageDirectory,
-        string sourceSessionId,
-        string newSessionId,
-        string? upToMessageId = null,
-        bool enableWal = true,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        var sourceStore = new FileChatStore(storageDirectory, sourceSessionId);
-        var history = await sourceStore.LoadAsync(ct).ConfigureAwait(false);
-        var snapshot = history?.Snapshot(upToMessageId);
-        var targetStore = new FileChatStore(storageDirectory, newSessionId);
-        if (snapshot is { Count: > 0 })
-            await targetStore.AppendAsync(snapshot, ct).ConfigureAwait(false);
-        return context.UseSession(targetStore, enableWal ? new FileWalStore(storageDirectory, newSessionId) : null);
-    }
-
-    public static IContext RemoveSession(this IContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        return context.Remove<ChatPersistenceLayer>();
+        if (context.Find<ChatPersistenceLayer>() is { } existing)
+        {
+            existing.Configure(store, walStore);
+            return context;
+        }
+        return context.Add(new ChatPersistenceLayer(store, walStore));
     }
 }

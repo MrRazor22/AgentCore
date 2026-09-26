@@ -116,22 +116,26 @@ public static class TornadoAdapterExtensions
         LLmProviders provider = LLmProviders.Custom)
     {
         ArgumentNullException.ThrowIfNull(llm);
+        if (llm.Find<TornadoLLM>() is { } existing)
+        {
+            existing.Model = new ChatModel(model, provider);
+            return llm;
+        }
         return llm.Add(new TornadoLLM(apiKey, model, baseUrl, provider));
     }
 
-    public static ILLM SetModel(this ILLM llm, ChatModel model)
+    public static ILLM UseTornado(
+        this ILLM llm,
+        string model,
+        LLmProviders? provider = null)
     {
-        llm.Find<TornadoLLM>(t => t.Model = model);
-        return llm;
+        ArgumentNullException.ThrowIfNull(llm);
+        if (llm.Find<TornadoLLM>() is { } existing)
+        {
+            existing.Model = new ChatModel(model, provider ?? existing.Model.Provider);
+            return llm;
+        }
+        throw new InvalidOperationException("TornadoLLM is not registered on this ILLM pipeline.");
     }
-
-    public static ILLM SetModel(this ILLM llm, string model)
-    {
-        llm.Find<TornadoLLM>(t => t.Model = new ChatModel(model, t.Model.Provider));
-        return llm;
-    }
-
-    public static ILLM SetModel(this ILLM llm, string model, LLmProviders provider)
-        => llm.SetModel(new ChatModel(model, provider));
 }
 public sealed record TornadoUsage(ChatUsage Raw) : IMetadata;

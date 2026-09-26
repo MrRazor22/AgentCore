@@ -16,10 +16,28 @@ public sealed class ChatPersistenceLayer(
     IWalStore? walStore = null,
     IContext? inner = null) : ContextLayer(inner)
 {
-    private readonly IChatStore _store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly IWalStore? _walStore = walStore;
+    private IChatStore _store = store ?? throw new ArgumentNullException(nameof(store));
+    private IWalStore? _walStore = walStore;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _restored;
+
+    public void Configure(IChatStore store, IWalStore? walStore = null)
+    {
+        _gate.Wait();
+        try
+        {
+            _store = store ?? throw new ArgumentNullException(nameof(store));
+            _walStore = walStore;
+            _restored = false;
+            Attach(Inner is ChatContext curr
+                ? new ChatContext(curr.ContextWindow, curr.ReserveTokens, curr.MaxSingleMessageTokens, curr.Compactor, curr.Counter, curr.Truncator)
+                : new ChatContext());
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     public override async Task<IReadOnlyList<Message>> ReadAsync(CancellationToken ct = default)
     {

@@ -66,7 +66,8 @@ public sealed class ToolDiscoveryTool : ITool
 
 public sealed class ToolDiscoveryLayer(ToolDiscoveryTool tool, IToolbox? inner = null) : ToolboxLayer(inner)
 {
-    public ToolDiscoveryTool Tool { get; } = tool ?? throw new ArgumentNullException(nameof(tool));
+    public ToolDiscoveryTool Tool { get; private set; } = tool ?? throw new ArgumentNullException(nameof(tool));
+    public void Configure(ToolDiscoveryTool tool) => Tool = tool ?? throw new ArgumentNullException(nameof(tool));
 
     public override async ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default)
     {

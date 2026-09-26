@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Logging;
-
 namespace AgentCore.Tool;
 
 public static class ToolboxExtensions
@@ -42,10 +40,4 @@ public static class ToolboxExtensions
             if (curr is TTarget match) { configure?.Invoke(match); return match; }
         return null;
     }
-
-    public static IToolbox Configure(
-        this IToolbox? toolbox,
-        IEnumerable<ITool>? tools = null, ILogger<Toolbox>? logger = null,
-        bool parallel = true, int? maxConcurrency = null, TimeSpan? timeout = null)
-            => new Toolbox(tools, logger, parallel, maxConcurrency, timeout);
 }

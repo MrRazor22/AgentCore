@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using AgentCore.Context;
 using AgentCore.LLM.Chat;
 
 namespace AgentCore.Layers.Context.Store;
@@ -41,6 +42,19 @@ public sealed class FileChatStore(string storageDirectory, string sessionId, Jso
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var lines = messages.Select(m => JsonSerializer.Serialize(m, _options));
         return File.AppendAllLinesAsync(_path, lines, ct);
+    }
+
+    public async Task<FileChatStore> ForkAsync(
+        string targetSessionId,
+        string? upToMessageId = null,
+        CancellationToken ct = default)
+    {
+        var history = await LoadAsync(ct).ConfigureAwait(false);
+        var snapshot = history?.Snapshot(upToMessageId);
+        var targetStore = new FileChatStore(storageDirectory, targetSessionId, _options);
+        if (snapshot is { Count: > 0 })
+            await targetStore.AppendAsync(snapshot, ct).ConfigureAwait(false);
+        return targetStore;
     }
 }
 

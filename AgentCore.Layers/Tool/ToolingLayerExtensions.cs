@@ -10,31 +10,34 @@ public static class ToolingLayerExtensions
     {
         ArgumentNullException.ThrowIfNull(tooling);
         ArgumentNullException.ThrowIfNull(approver);
-        return tooling.Remove<ToolApprovalLayer>().Add(new ToolApprovalLayer(approver));
+        if (tooling.Find<ToolApprovalLayer>() is { } existing)
+        {
+            existing.Configure(approver);
+            return tooling;
+        }
+        return tooling.Add(new ToolApprovalLayer(approver));
     }
 
     public static IToolbox UseApproval(this IToolbox tooling, Func<ToolCall, CancellationToken, Task<bool>> prompt)
     {
         ArgumentNullException.ThrowIfNull(tooling);
         ArgumentNullException.ThrowIfNull(prompt);
-        return tooling.Remove<ToolApprovalLayer>().Add(new ToolApprovalLayer(prompt));
-    }
-
-    public static IToolbox RemoveApproval(this IToolbox tooling)
-    {
-        ArgumentNullException.ThrowIfNull(tooling);
-        return tooling.Remove<ToolApprovalLayer>();
+        if (tooling.Find<ToolApprovalLayer>() is { } existing)
+        {
+            existing.Configure(prompt);
+            return tooling;
+        }
+        return tooling.Add(new ToolApprovalLayer(prompt));
     }
 
     public static IToolbox UseToolDiscovery(this IToolbox tooling, ToolDiscoveryTool? tool = null)
     {
         ArgumentNullException.ThrowIfNull(tooling);
-        return tooling.Remove<ToolDiscoveryLayer>().Add(new ToolDiscoveryLayer(tool ?? new ToolDiscoveryTool()));
-    }
-
-    public static IToolbox RemoveToolDiscovery(this IToolbox tooling)
-    {
-        ArgumentNullException.ThrowIfNull(tooling);
-        return tooling.Remove<ToolDiscoveryLayer>();
+        if (tooling.Find<ToolDiscoveryLayer>() is { } existing)
+        {
+            if (tool != null) existing.Configure(tool);
+            return tooling;
+        }
+        return tooling.Add(new ToolDiscoveryLayer(tool ?? new ToolDiscoveryTool()));
     }
 }

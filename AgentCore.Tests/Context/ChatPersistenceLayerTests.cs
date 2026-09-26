@@ -369,7 +369,7 @@ public class ChatPersistenceLayerTests
     }
 
     [Fact]
-    public async Task ForkSessionAsync_BranchesDurableSessionFromSnapshot()
+    public async Task ForkAsync_BranchesDurableSessionFromSnapshot()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "agentcore_fork_" + Guid.NewGuid().ToString("N"));
         try
@@ -382,18 +382,17 @@ public class ChatPersistenceLayerTests
                 new(Role.Assistant, [new Text("Reply 2")], id: "m-4")
             ]);
 
-            var forkedContext = await new ChatContext().ForkSessionAsync(
-                tempDir,
-                sourceSessionId: "source-session",
-                newSessionId: "branched-session",
+            var branchedStore = await sourceStore.ForkAsync(
+                targetSessionId: "branched-session",
                 upToMessageId: "m-2");
+
+            var forkedContext = new ChatContext().UseSession(branchedStore);
 
             var messages = await forkedContext.ReadAsync();
             Assert.Equal(2, messages.Count);
             Assert.Equal("m-1", messages[0].Id);
             Assert.Equal("m-2", messages[1].Id);
 
-            var branchedStore = new FileChatStore(tempDir, "branched-session");
             var persistedBranched = await branchedStore.LoadAsync();
             Assert.NotNull(persistedBranched);
             Assert.Equal(2, persistedBranched.Count);

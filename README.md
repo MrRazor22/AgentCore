@@ -78,12 +78,10 @@ var agent = new Agent(
         .UseRetry(maxRetries: 3)
         .UseToolCallDetection(),
 
-    toolbox: tools => tools
-        .Configure(parallel: true, maxConcurrency: 8)
+    toolbox: _ => new Toolbox(parallel: true, maxConcurrency: 8)
         .AddTool(new SystemTools()),
 
-    context: ctx => ctx
-        .Configure(contextWindow: 128_000, reserveTokens: 10_000)
+    context: _ => new ChatContext(contextWindow: 128_000, reserveTokens: 10_000)
         .UseSession(storageDirectory: "./sessions", sessionId: "main-session"),
 
     instructions: [new Text("You are an autonomous engineering assistant.")]
@@ -110,11 +108,11 @@ Control underlying providers and layers directly via clean interface extensions:
 
 ```csharp
 // Change active model on the LLM provider
-agent.LLM.SetModel("claude-3-5-sonnet");
+agent.LLM.UseTornado("claude-3-5-sonnet");
 
 // Dynamically attach or detach human-in-the-loop approval gate
 agent.Toolbox.UseApproval(async (call, ct) => await AskUserAsync(call));
-agent.Toolbox.RemoveApproval();
+agent.Toolbox.Remove<ToolApprovalLayer>();
 
 // Switch active persistence session in place
 agent.Context.UseSession("./sessions", "debug-session");

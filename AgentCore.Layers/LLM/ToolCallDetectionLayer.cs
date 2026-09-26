@@ -11,7 +11,8 @@ using System.Text.RegularExpressions;
 namespace AgentCore.Layers.LLM;
  
 public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, ILLM? inner = null) : LLMLayer(inner)
-{ 
+{
+    public bool StopAfterFirstToolCall { get; set; } = stopAfterFirstToolCall; 
     private static readonly Regex TagPattern = new(
         @"[\[\(<](?<tag>[^\]\)>]*?tool[^\]\)>]*?)[\]\)>]\s*(?<content>[\s\S]*?)\s*[\[\(<]/\k<tag>[\]\)>]",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
@@ -64,7 +65,7 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
                     foreach (var parsedEvt in EmitParsedText(sb.ToString()))
                     {
                         yield return parsedEvt;
-                        if (parsedEvt is MessageDelta { Content: ToolCallEnd } && stopAfterFirstToolCall) yield break;
+                        if (parsedEvt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
                     }
                     break;
 
@@ -74,7 +75,7 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
                         foreach (var parsedEvt in EmitParsedText(sb.ToString()))
                         {
                             yield return parsedEvt;
-                            if (parsedEvt is MessageDelta { Content: ToolCallEnd } && stopAfterFirstToolCall) yield break;
+                            if (parsedEvt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
                         }
                     }
                     buffers.Clear();
@@ -83,7 +84,7 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
 
                 default:
                     yield return evt;
-                    if (evt is MessageDelta { Content: ToolCallEnd } && stopAfterFirstToolCall) yield break;
+                    if (evt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
                     break;
             }
         }

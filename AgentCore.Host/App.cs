@@ -8,14 +8,15 @@ using AgentCore.Host.Ipc;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Tornado;
+using AgentCore.Layers;
 using AgentCore.Layers.Context;
+using AgentCore.Layers.Context.Store;
 using AgentCore.Layers.LLM;
 using AgentCore.Layers.Tools;
 using AgentCore.Tool;
 using AgentCore.Tool.Tools;
 using CodeSharp.Skills;
 using CodeSharp.Tools; 
-using LlmTornado.Chat.Models;
 
 namespace AgentCore.Host;
 
@@ -32,7 +33,7 @@ internal class App
         await using IIpcChannel channel = new StdioIpcChannel();
         IVsToolDispatcher dispatcher = new VsToolDispatcher(channel);
         string sessionsDir = Path.Combine(root, ".codesharp", "sessions");
-        string currentSessionId = Guid.NewGuid().ToString();
+        var store = new FileChatStore(sessionsDir, Guid.NewGuid().ToString());
         var tokenizer = new Tokenizer(charsPerToken: 3);
         CancellationTokenSource activeCts = new();
 
@@ -41,19 +42,17 @@ internal class App
                 .UseTornado(config.ApiKey, config.Model, config.BaseUrl)
                 .UseRetry(maxRetries: 3, backoffMultiplier: 2.0)
                 .UseToolCallDetection(),
-            toolbox: tools => tools
-                .Configure(parallel: true, maxConcurrency: 8, timeout: TimeSpan.FromMinutes(2))
+            toolbox: _ => new Toolbox(parallel: true, maxConcurrency: 8, timeout: TimeSpan.FromMinutes(2))
                 .AddTool(new VsStudioTools(dispatcher))
                 .AddTool(new SkillTool(new SkillManager(root)))
                 .AddTool(new WebTools(), new Discoverable("web"))
                 .AddTool(new ScheduleTool(), new Discoverable("schedule"))
                 .UseToolDiscovery(),
-            context: ctx => ctx
-                .Configure(
+            context: _ => new ChatContext(
                     contextWindow: 128_000, reserveTokens: 10_000, maxSingleMessageTokens: 8_000,
                     counter: tokenizer, truncator: new Truncator(tokenizer, headRatio: 0.7, notice: "\n... [truncated]"),
                     compactor: new Summarizer(new TornadoLLM(config.ApiKey, config.Model, config.BaseUrl)))
-                .UseSession(sessionsDir, currentSessionId),
+                .UseSession(store),
             instructions: [new Text("You are Devin Agent embedded in Visual Studio. Keep responses precise. Prefer ReadFile, EditFile, Search.")]);
 
         await channel.SendAsync(new("ready", Name: config.Model));
@@ -69,13 +68,13 @@ internal class App
             switch (msg.Type)
             {
                 case "switch_session" when !string.IsNullOrWhiteSpace(msg.Text):
-                    agent.Context.UseSession(sessionsDir, currentSessionId = msg.Text);
+                    agent.Context.UseSession(store = new FileChatStore(sessionsDir, msg.Text));
                     break;
                 case "fork_session" when !string.IsNullOrWhiteSpace(msg.Text):
-                    await agent.Context.ForkSessionAsync(sessionsDir, currentSessionId, currentSessionId = msg.Text, upToMessageId: msg.Id);
+                    agent.Context.UseSession(store = await store.ForkAsync(msg.Text, upToMessageId: msg.Id));
                     break;
                 case "switch_model" when !string.IsNullOrWhiteSpace(msg.Text):
-                    agent.LLM.SetModel(msg.Text);
+                    agent.LLM.UseTornado(msg.Text);
                     break;
                 case "enable_approval":
                     agent.Toolbox.UseApproval(async (call, ct) =>
@@ -85,7 +84,7 @@ internal class App
                     });
                     break;
                 case "disable_approval":
-                    agent.Toolbox.RemoveApproval();
+                    agent.Toolbox.Remove<ToolApprovalLayer>();
                     break;
                 case "subagent_query" when !string.IsNullOrWhiteSpace(msg.Text):
                     var sub = agent.With(instructions: [new Text("You are a specialized fast researcher. Answer concisely.")], maxIterations: 5);

@@ -25,14 +25,25 @@ public sealed class ChatContext(
     private Message[] _chat = messages?.ToArray() ?? [];
     private readonly Dictionary<string, IAssembler> _open = new(StringComparer.Ordinal);
     private readonly IAssembler _assembler = assembler ?? new Assembler();
-    private readonly ITokenizer _counter = counter ?? new Tokenizer();
-    private readonly ITruncator _truncator = truncator ?? new Truncator(counter ?? new Tokenizer());
-    private readonly INormalizer _normalizer = normalizer ?? new ChatNormalizer();
-    private readonly int _limit = Math.Max(1, contextWindow - (reserveTokens ?? Math.Min(4_000, contextWindow / 10)));
-    private readonly int _maxTokens = maxSingleMessageTokens ?? Math.Max(125, Math.Min(10_000, contextWindow / 5));
     private readonly object _lock = new();
+    private ITokenizer _counter = counter ?? new Tokenizer();
+    private ITruncator _truncator = truncator ?? new Truncator(counter ?? new Tokenizer());
+    private INormalizer _normalizer = normalizer ?? new ChatNormalizer();
+    private ICompactor? _compactor = compactor;
+    private int _contextWindow = contextWindow;
+    private int? _reserveTokens = reserveTokens;
+    private int _limit = Math.Max(1, contextWindow - (reserveTokens ?? Math.Min(4_000, contextWindow / 10)));
+    private int _maxTokens = maxSingleMessageTokens ?? Math.Max(125, Math.Min(10_000, contextWindow / 5));
     private string? _activeId;
     private int _tokens = messages != null ? messages.Sum(m => (int)((1 + m.Contents.Sum((counter ?? new Tokenizer()).Estimate)) * 1.15)) : 0;
+
+    public int ContextWindow { get { lock (_lock) return _contextWindow; } set { lock (_lock) { _contextWindow = value; RecalculateLimit(); } } }
+    public int? ReserveTokens { get { lock (_lock) return _reserveTokens; } set { lock (_lock) { _reserveTokens = value; RecalculateLimit(); } } }
+    public int MaxSingleMessageTokens { get { lock (_lock) return _maxTokens; } set { lock (_lock) _maxTokens = value; } }
+    public ITruncator Truncator { get { lock (_lock) return _truncator; } set { lock (_lock) _truncator = value ?? throw new ArgumentNullException(nameof(value)); } }
+    public ICompactor? Compactor { get { lock (_lock) return _compactor; } set { lock (_lock) _compactor = value; } }
+    public ITokenizer Counter { get { lock (_lock) return _counter; } set { lock (_lock) _counter = value ?? throw new ArgumentNullException(nameof(value)); } }
+    private void RecalculateLimit() => _limit = Math.Max(1, _contextWindow - (_reserveTokens ?? Math.Min(4_000, _contextWindow / 10)));
 
     public async IAsyncEnumerable<IMessageEvent> WriteAsync(
         IAsyncEnumerable<IMessageEvent> events,
@@ -102,10 +113,10 @@ public sealed class ChatContext(
         Message[] snapshot;
         lock (_lock) snapshot = _chat;
 
-        if (_tokens > _limit && compactor != null)
+        if (_tokens > _limit && _compactor != null)
         {
-            logger?.LogInformation("Context overflow ({Tokens}/{Limit}). Compacting via {Compactor}...", _tokens, _limit, compactor.GetType().Name);
-            var compacted = await compactor.CompactAsync(_normalizer.Normalize(snapshot), _limit, ct).ConfigureAwait(false);
+            logger?.LogInformation("Context overflow ({Tokens}/{Limit}). Compacting via {Compactor}...", _tokens, _limit, _compactor.GetType().Name);
+            var compacted = await _compactor.CompactAsync(_normalizer.Normalize(snapshot), _limit, ct).ConfigureAwait(false);
             lock (_lock)
             {
                 _chat = [.. compacted, .. _chat.Skip(snapshot.Length)];

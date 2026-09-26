@@ -12,7 +12,7 @@ public delegate ValueTask<IReadOnlyList<IContent>?> InputGuardrail(
 
 public sealed class InputGuardrailLayer(InputGuardrail guardrail, ILLM? inner = null) : LLMLayer(inner)
 {
-    private readonly InputGuardrail _guardrail = guardrail ?? throw new ArgumentNullException(nameof(guardrail));
+    public InputGuardrail Guardrail { get; set; } = guardrail ?? throw new ArgumentNullException(nameof(guardrail));
 
     public override async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
@@ -20,7 +20,7 @@ public sealed class InputGuardrailLayer(InputGuardrail guardrail, ILLM? inner = 
         JsonSchema? responseSchema = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var violation = await _guardrail(messages, ct).ConfigureAwait(false);
+        var violation = await Guardrail(messages, ct).ConfigureAwait(false);
         if (violation is { Count: > 0 })
         {
             var id = Guid.NewGuid().ToString("N");

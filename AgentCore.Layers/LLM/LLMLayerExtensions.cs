@@ -16,6 +16,11 @@ public static class LLMLayerExtensions
         Action<Exception, int, TimeSpan>? onRetry = null)
     {
         ArgumentNullException.ThrowIfNull(llm);
+        if (llm.Find<RetryLayer>() is { } existing)
+        {
+            existing.Configure(maxRetries, initialDelay, maxDelay, backoffMultiplier, useJitter, shouldRetry, onRetry);
+            return llm;
+        }
         return llm.Add(new RetryLayer(
             llm,
             maxRetries,
@@ -30,6 +35,11 @@ public static class LLMLayerExtensions
     public static ILLM UseToolCallDetection(this ILLM llm, bool stopAfterFirstToolCall = false)
     {
         ArgumentNullException.ThrowIfNull(llm);
+        if (llm.Find<ToolCallDetectionLayer>() is { } existing)
+        {
+            existing.StopAfterFirstToolCall = stopAfterFirstToolCall;
+            return llm;
+        }
         return llm.Add(new ToolCallDetectionLayer(stopAfterFirstToolCall, llm));
     }
 
@@ -37,6 +47,11 @@ public static class LLMLayerExtensions
     {
         ArgumentNullException.ThrowIfNull(llm);
         ArgumentNullException.ThrowIfNull(guardrail);
+        if (llm.Find<InputGuardrailLayer>() is { } existing)
+        {
+            existing.Guardrail = guardrail;
+            return llm;
+        }
         return llm.Add(new InputGuardrailLayer(guardrail, llm));
     }
 }
