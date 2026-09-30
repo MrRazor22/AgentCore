@@ -12,9 +12,12 @@ public static class MethodToolExtensions
     {
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(instance);
-        return instance is ITool tool
-            ? toolbox.AddTool([tool])
-            : toolbox.AddTool(instance.GetType(), instance, metadata);
+        if (instance is ITool tool)
+            return toolbox.AddTool([tool]);
+        if (instance is IEnumerable<ITool> tools)
+            return toolbox.AddTool(tools);
+
+        return toolbox.AddTool(instance.GetType(), instance, metadata);
     }
 
     private static IToolbox AddTool(this IToolbox toolbox, Type type, object? target, IMetadata[] metadata)
