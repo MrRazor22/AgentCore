@@ -26,8 +26,8 @@ public sealed class Tokenizer(
         Reasoning r => (int)Math.Ceiling(r.Thought.Length / (double)CharsPerToken),
         ToolCall tc => (int)Math.Ceiling((tc.Name.Length + (tc.Arguments?.Length ?? 0)) / (double)CharsPerToken),
         Image img => EstimateImage(img),
-        Audio a => a.Duration is { TotalSeconds: > 0 } d ? (int)Math.Ceiling(d.TotalSeconds * 25) : defaultAudioTokens,
-        Video v => v.Duration is { TotalSeconds: > 0 } d ? (int)Math.Ceiling(d.TotalSeconds * 300) : defaultVideoTokens,
+        Audio a => a.Duration is { TotalSeconds: > 0 and var sec } ? (int)Math.Ceiling(sec * 25) : defaultAudioTokens,
+        Video v => v.Duration is { TotalSeconds: > 0 and var sec } ? (int)Math.Ceiling(sec * 300) : defaultVideoTokens,
         _ => 0
     };
 
