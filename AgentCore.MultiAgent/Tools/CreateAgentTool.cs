@@ -44,7 +44,7 @@ public sealed class CreateAgentTool(
         var tools = await _template.Toolbox.GetToolsAsync(ct).ConfigureAwait(false);
         var tooling = new Toolbox(tools).AddTool(new SendAgentTool(team, name));
         var newAgent = _template
-            .With(instructions: [new Text(role)], toolbox: tooling);
+            .With(instructions: [new Text(role)], toolbox: _ => tooling);
 
         team.Add(new TeamMember(name, newAgent, childCollaborators, description: role));
 

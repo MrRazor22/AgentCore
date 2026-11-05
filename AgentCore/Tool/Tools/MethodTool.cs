@@ -1,6 +1,3 @@
-using AgentCore.LLM;
-using AgentCore.LLM.Chat;
-using AgentCore.LLM.Schema;
 using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -8,6 +5,9 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using AgentCore.LLM;
+using AgentCore.LLM.Chat;
+using AgentCore.LLM.Schema;
 
 namespace AgentCore.Tool.Tools;
 
@@ -18,9 +18,6 @@ public sealed class ToolAttribute(string? name = null, string? description = nul
     public string? Description { get; } = description;
 }
 
-/// <summary>
-/// An <see cref="ITool"/> that wraps any C# method via <see cref="MethodInfo"/> + optional target instance.
-/// </summary>
 public sealed class MethodTool : ITool
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -32,31 +29,36 @@ public sealed class MethodTool : ITool
 
     private readonly MethodInvoker _invoker;
     private readonly object? _target;
-    private readonly ParameterInfo[] _parameters;
+    private readonly Func<JsonObject, CancellationToken, object?>[] _extractors;
     private readonly Func<Task, object?>? _taskResultGetter;
 
     public ToolDefinition Definition { get; }
 
-    public MethodTool(MethodInfo method, object? target = null, string? name = null, string? description = null, IEnumerable<IMetadata>? extraMetadata = null)
+    public MethodTool(
+        MethodInfo method,
+        object? target = null,
+        string? name = null,
+        string? description = null,
+        JsonSchema? schema = null,
+        IEnumerable<IMetadata>? extraMetadata = null)
     {
         ArgumentNullException.ThrowIfNull(method);
-        if (!method.IsStatic && target == null)
-            throw new ArgumentException("Instance methods require a target instance.", nameof(target));
+        if (!method.IsStatic && target == null) throw new ArgumentException("Instance methods require target.", nameof(target));
 
         _invoker = MethodInvoker.Create(method);
         _target = target;
-        _parameters = method.GetParameters();
+        _extractors = method.GetParameters().Select(CreateExtractor).ToArray();
 
         var metadata = method.GetCustomAttributes().OfType<IMetadata>().Concat(extraMetadata ?? []).ToList();
-        Definition = new(GetName(method, name), GetDescription(method, description), BuildSchema(method), metadata.Count > 0 ? metadata : null);
+        var toolAttr = method.GetCustomAttribute<ToolAttribute>();
+        var toolName = !string.IsNullOrWhiteSpace(name) ? name : toolAttr?.Name ?? method.Name;
+        var toolDesc = description ?? toolAttr?.Description ?? method.GetCustomAttribute<DescriptionAttribute>()?.Description ?? toolName;
+        Definition = new(toolName, toolDesc, schema ?? BuildSchema(method), metadata.Count > 0 ? metadata : null);
 
         if (typeof(Task).IsAssignableFrom(method.ReturnType) && method.ReturnType.IsGenericType)
         {
-            var taskParam = Expression.Parameter(typeof(Task), "task");
-            var castTask = Expression.Convert(taskParam, method.ReturnType);
-            var propAccess = Expression.Property(castTask, "Result");
-            var castResult = Expression.Convert(propAccess, typeof(object));
-            _taskResultGetter = Expression.Lambda<Func<Task, object?>>(castResult, taskParam).Compile();
+            var p = Expression.Parameter(typeof(Task), "t");
+            _taskResultGetter = Expression.Lambda<Func<Task, object?>>(Expression.Convert(Expression.Property(Expression.Convert(p, method.ReturnType), "Result"), typeof(object)), p).Compile();
         }
     }
 
@@ -64,34 +66,28 @@ public sealed class MethodTool : ITool
         JsonObject arguments,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var args = _parameters.Length == 0 ? [] : new object?[_parameters.Length];
-        for (int i = 0; i < _parameters.Length; i++)
-        {
-            var p = _parameters[i];
-            args[i] = p.ParameterType == typeof(CancellationToken) ? ct : GetParameterValue(arguments, p);
-        }
+        var args = _extractors.Length == 0 ? [] : new object?[_extractors.Length];
+        for (int i = 0; i < _extractors.Length; i++) args[i] = _extractors[i](arguments, ct);
 
         var result = _invoker.Invoke(_target, args);
-
         if (result is Task task)
         {
             await task.ConfigureAwait(false);
-            result = _taskResultGetter != null
-                ? _taskResultGetter(task)
-                : (task.GetType().IsGenericType ? task.GetType().GetProperty("Result")?.GetValue(task) : null);
+            result = _taskResultGetter != null ? _taskResultGetter(task) : null;
         }
 
         var contents = ToContentList(result);
-        for (int i = 0; i < contents.Count; i++)
-            yield return contents[i];
+        for (int i = 0; i < contents.Count; i++) yield return contents[i];
     }
 
-    private static object? GetParameterValue(JsonObject obj, ParameterInfo p)
+    private static Func<JsonObject, CancellationToken, object?> CreateExtractor(ParameterInfo p)
     {
-        if (obj.TryGetPropertyValue(p.Name!, out var node) && node != null)
-            return JsonSerializer.Deserialize(node, p.ParameterType, JsonOptions);
-
-        return p.HasDefaultValue ? p.DefaultValue : (p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType) : null);
+        var name = p.Name!;
+        var type = p.ParameterType;
+        if (type == typeof(CancellationToken)) return (_, ct) => ct;
+        return (obj, _) => obj.TryGetPropertyValue(name, out var node) && node != null
+            ? JsonSerializer.Deserialize(node, type, JsonOptions)
+            : (p.HasDefaultValue ? p.DefaultValue : (type.IsValueType ? Activator.CreateInstance(type) : null));
     }
 
     private static IReadOnlyList<IContent> ToContentList(object? raw) => raw switch
@@ -104,28 +100,16 @@ public sealed class MethodTool : ITool
         _ => [new Text(JsonSerializer.Serialize(raw))]
     };
 
-    private static string GetName(MethodInfo method, string? name) =>
-        !string.IsNullOrWhiteSpace(name) ? name : method.GetCustomAttribute<ToolAttribute>()?.Name ?? method.Name;
-
-    private static string GetDescription(MethodInfo method, string? description) =>
-        description
-        ?? method.GetCustomAttribute<ToolAttribute>()?.Description
-        ?? method.GetCustomAttribute<DescriptionAttribute>()?.Description
-        ?? GetName(method, null);
-
     private static JsonSchema BuildSchema(MethodInfo method)
     {
         var builder = new JsonSchemaBuilder().Type<object>().AdditionalProperties(false);
         builder.Properties(new JsonObject());
-
         foreach (var p in method.GetParameters())
         {
             if (p.ParameterType == typeof(CancellationToken)) continue;
             var desc = p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name!;
-            var paramSchema = new JsonSchemaBuilder(p.ParameterType.GetSchemaForType()).Description(desc).Build();
-            builder.AddProperty(p.Name!, paramSchema, required: !p.IsOptional);
+            builder.AddProperty(p.Name!, new JsonSchemaBuilder(p.ParameterType.GetSchemaForType()).Description(desc).Build(), required: !p.IsOptional);
         }
-
         return builder.Build();
     }
 }

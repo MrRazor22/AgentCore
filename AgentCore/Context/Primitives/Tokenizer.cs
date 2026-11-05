@@ -1,16 +1,15 @@
-using System;
-using System.Linq;
 using AgentCore.LLM.Chat;
 
 namespace AgentCore.Context.Primitives;
 
 public interface ITokenizer
 {
-    int CharsPerToken { get; }
     int Estimate(IContent content);
+    int EstimateText(string text);
 }
 
 public sealed class Tokenizer(
+    Func<string, int>? textTokenizer = null,
     int charsPerToken = 4,
     double pixelsPerToken = 750.0,
     int defaultImageTokens = 1000,
@@ -18,26 +17,19 @@ public sealed class Tokenizer(
     int defaultAudioTokens = 1000,
     int defaultVideoTokens = 2000) : ITokenizer
 {
-    public int CharsPerToken { get; } = charsPerToken > 0 ? charsPerToken : 4;
+    private readonly Func<string, int> _textEstimator = textTokenizer ?? (t => (int)Math.Ceiling(t.Length / (double)Math.Max(1, charsPerToken)));
+
+    public int EstimateText(string text) => string.IsNullOrEmpty(text) ? 0 : _textEstimator(text);
 
     public int Estimate(IContent content) => content switch
     {
-        Text t => (int)Math.Ceiling(t.Value.Length / (double)CharsPerToken),
-        Reasoning r => (int)Math.Ceiling(r.Thought.Length / (double)CharsPerToken),
-        ToolCall tc => (int)Math.Ceiling((tc.Name.Length + (tc.Arguments?.Length ?? 0)) / (double)CharsPerToken),
-        Image img => EstimateImage(img),
+        Text t => EstimateText(t.Value),
+        Reasoning r => EstimateText(r.Thought),
+        ToolCall tc => EstimateText(tc.Name) + (tc.Arguments != null ? EstimateText(tc.Arguments) : 0),
+        Image img when img.Width is > 0 && img.Height is > 0 => (int)Math.Min(int.MaxValue, Math.Max(minImageTokens, Math.Ceiling(((long)img.Width.Value * img.Height.Value) / pixelsPerToken))),
+        Image => defaultImageTokens,
         Audio a => a.Duration is { TotalSeconds: > 0 and var sec } ? (int)Math.Ceiling(sec * 25) : defaultAudioTokens,
         Video v => v.Duration is { TotalSeconds: > 0 and var sec } ? (int)Math.Ceiling(sec * 300) : defaultVideoTokens,
         _ => 0
     };
-
-    private int EstimateImage(Image img)
-    {
-        if (img.Width is > 0 && img.Height is > 0)
-        {
-            long pixels = (long)img.Width.Value * img.Height.Value;
-            return (int)Math.Min(int.MaxValue, Math.Max(minImageTokens, Math.Ceiling(pixels / pixelsPerToken)));
-        }
-        return defaultImageTokens;
-    }
 }

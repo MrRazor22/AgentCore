@@ -1,16 +1,10 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 using AgentCore.LLM.Chat;
 
 namespace AgentCore.MultiAgent;
 
-public sealed record TeamMessage(
-    string Sender,
-    string Recipient,
-    IEnumerable<IContent> Contents,
-    TimeSpan? NotifyInterval = null);
-
+public sealed record TeamMessage(string Sender, string Recipient, IEnumerable<IContent> Contents, TimeSpan? NotifyInterval = null);
 public sealed record TeamEvent(string Sender, string Recipient, IContentEvent Event);
 
 public interface IAgentTeam
@@ -22,109 +16,64 @@ public interface IAgentTeam
     IAsyncEnumerable<TeamEvent> ReceiveAsync(CancellationToken ct = default);
 }
 
-public sealed class AgentTeam : IAgentTeam
+public sealed class AgentTeam(ITeamMessageBus? bus = null) : IAgentTeam
 {
     private readonly ConcurrentDictionary<string, ITeamMember> _members = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Channel<TeamMessage> _channel = Channel.CreateUnbounded<TeamMessage>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly ITeamMessageBus _bus = bus ?? new ChannelTeamMessageBus();
 
     public IReadOnlyDictionary<string, ITeamMember> Members => _members;
 
-    public void Add(ITeamMember member)
-    {
-        ArgumentNullException.ThrowIfNull(member);
-        _members[member.Name] = member;
-    }
-
+    public void Add(ITeamMember member) => _members[(member ?? throw new ArgumentNullException(nameof(member))).Name] = member;
     public bool Remove(string name) => _members.TryRemove(name, out _);
 
-    public Task SendAsync(TeamMessage message, CancellationToken ct = default)
+    public async Task SendAsync(TeamMessage message, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(message.Recipient);
-        ArgumentNullException.ThrowIfNull(message.Contents);
-
         if (string.Equals(message.Sender, message.Recipient, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("An agent cannot send a message to itself.");
-
         if (!_members.TryGetValue(message.Recipient, out _))
             throw new KeyNotFoundException($"Agent '{message.Recipient}' is not a member of the team.");
+        if (_members.TryGetValue(message.Sender, out var sender) && sender.Collaborators != null && !sender.Collaborators.Contains(message.Recipient))
+            throw new InvalidOperationException($"Agent '{message.Sender}' is not permitted to communicate with '{message.Recipient}'.");
 
-        if (_members.TryGetValue(message.Sender, out var senderMember) && senderMember.Collaborators != null)
-        {
-            if (!senderMember.Collaborators.Contains(message.Recipient))
-                throw new InvalidOperationException($"Agent '{message.Sender}' is not permitted to communicate with '{message.Recipient}'.");
-        }
-
-        _channel.Writer.TryWrite(message);
-        return Task.CompletedTask;
+        await _bus.PublishAsync(message, ct).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<TeamEvent> ReceiveAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
-        await foreach (var currentMsg in _channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        await foreach (var msg in _bus.ReadAllAsync(ct).ConfigureAwait(false))
         {
-            if (!_members.TryGetValue(currentMsg.Recipient, out var member))
-                continue;
-
+            if (!_members.TryGetValue(msg.Recipient, out var member)) continue;
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Task? progressTask = null;
+            using var timer = msg.NotifyInterval is { TotalMilliseconds: > 0 } interval && _members.ContainsKey(msg.Sender)
+                ? new PeriodicTimer(interval) : null;
 
-            if (currentMsg.NotifyInterval is { TotalMilliseconds: > 0 } interval && _members.ContainsKey(currentMsg.Sender))
-            {
-                progressTask = RunProgressTimerAsync(member, currentMsg.Sender, interval, cts.Token);
-            }
-
-            IReadOnlyList<IContent> reply;
+            var progressTask = timer != null ? RunProgressTimerAsync(member, msg.Sender, timer, cts.Token) : null;
             try
             {
-                await foreach (var evt in member.ExecuteAsync(currentMsg.Contents, cts.Token).ConfigureAwait(false))
-                    yield return new TeamEvent(Sender: currentMsg.Recipient, Recipient: currentMsg.Sender, Event: evt);
+                await foreach (var evt in member.ExecuteAsync(msg.Contents, cts.Token).ConfigureAwait(false))
+                    yield return new TeamEvent(msg.Recipient, msg.Sender, evt);
 
-                var contextMessages = await member.Agent.Context.ReadAsync(cts.Token).ConfigureAwait(false);
-                var lastAssistant = contextMessages.LastOrDefault(m => m.Role == Role.Assistant);
-                var cleanContents = lastAssistant?.Contents.Where(c => c is not ToolCall).ToList();
+                var messages = await member.Agent.Context.ReadAsync(cts.Token).ConfigureAwait(false);
+                var last = messages.LastOrDefault(m => m.Role == Role.Assistant);
+                var reply = last?.Contents.Where(c => c is not ToolCall).ToList() is { Count: > 0 } c
+                    ? [new Text($"[{member.Name}]: "), .. c]
+                    : new IContent[] { new Text($"[{member.Name}]: Task completed.") };
 
-                reply = cleanContents is { Count: > 0 }
-                    ? [new Text($"[{member.Name}]: "), .. cleanContents]
-                    : [new Text($"[{member.Name}]: Task completed.")];
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                reply = [new Text($"[{member.Name} Error]: {ex.GetBaseException().Message}")];
+                if (_members.ContainsKey(msg.Sender))
+                    await SendAsync(new TeamMessage(msg.Recipient, msg.Sender, reply), ct).ConfigureAwait(false);
             }
             finally
             {
                 cts.Cancel();
-                if (progressTask != null)
-                {
-                    try { await progressTask.ConfigureAwait(false); } catch { }
-                }
+                if (progressTask != null) try { await progressTask.ConfigureAwait(false); } catch { }
             }
-
-            if (_members.ContainsKey(currentMsg.Sender))
-                await SendAsync(new TeamMessage(Sender: currentMsg.Recipient, Recipient: currentMsg.Sender, Contents: reply), ct).ConfigureAwait(false);
         }
     }
 
-    private async Task RunProgressTimerAsync(
-        ITeamMember member,
-        string callerAgent,
-        TimeSpan interval,
-        CancellationToken token)
+    private async Task RunProgressTimerAsync(ITeamMember member, string recipient, PeriodicTimer timer, CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(interval);
-        while (!token.IsCancellationRequested && await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-        {
-            var statusMsg = new TeamMessage(
-                Sender: member.Name,
-                Recipient: callerAgent,
-                Contents: [new Text($"[Progress: Agent '{member.Name}' is {member.Status}.]")]);
-
-            try
-            {
-                await SendAsync(statusMsg, token).ConfigureAwait(false);
-            }
-            catch { }
-        }
+        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            try { await SendAsync(new TeamMessage(member.Name, recipient, [new Text($"[Progress: Agent '{member.Name}' is {member.Status}.]")]), ct).ConfigureAwait(false); } catch { }
     }
 }
