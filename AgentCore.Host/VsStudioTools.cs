@@ -5,14 +5,14 @@ using AgentCore.Tool.Tools;
 
 namespace AgentCore.Host;
 
-public sealed class VsStudioTools(IVsToolDispatcher dispatcher)
+public sealed class VsStudioTools(IVsIdeRpc vs)
 {
     [Tool("ReadFile", "Read lines from a text file within a specified line range.")]
     public Task<string> ReadFile(
         [Description("Path to file relative to workspace root.")] string filePath,
         [Description("Starting line (1-based, default 1).")] int startLine = 1,
         [Description("Ending line (inclusive, default 800 max).")] int endLine = 0) =>
-        dispatcher.InvokeAsync("ReadFile", new { filePath, startLine, endLine });
+        vs.ReadFileAsync(filePath, startLine, endLine);
 
     [Tool("EditFile", "Edit an existing file by replacing exact target text, or create a new file.")]
     public Task<string> EditFile(
@@ -20,7 +20,7 @@ public sealed class VsStudioTools(IVsToolDispatcher dispatcher)
         [Description("Target text to replace. Leave empty for new file.")] string targetContent = "",
         [Description("Replacement content.")] string replacementContent = "",
         [Description("Advisory risk assessment flag.")] bool safeToAutoRun = false) =>
-        dispatcher.InvokeAsync("EditFile", new { filePath, targetContent, replacementContent, safeToAutoRun });
+        vs.EditFileAsync(filePath, targetContent, replacementContent, safeToAutoRun);
 
     [Tool("Search", "Find files or search exact text / regex patterns within the workspace.")]
     public Task<string> Search(
@@ -29,7 +29,7 @@ public sealed class VsStudioTools(IVsToolDispatcher dispatcher)
         [Description("Glob pattern to filter files.")] string? include = null,
         [Description("Treat query as regular expression if true.")] bool isRegex = false,
         [Description("Case sensitive matching if true.")] bool caseSensitive = false) =>
-        dispatcher.InvokeAsync("Search", new { path, query, include, isRegex, caseSensitive });
+        vs.SearchAsync(path, query, include, isRegex, caseSensitive);
 
     [Tool("RunCommand", "Execute PowerShell commands within the Visual Studio environment.")]
     public Task<string> RunCommand(
@@ -40,10 +40,10 @@ public sealed class VsStudioTools(IVsToolDispatcher dispatcher)
         [Description("Send notification on completion.")] bool notifyOnCompletion = true,
         [Description("Max output character count.")] int outputCharacterCount = 20_000,
         [Description("Advisory risk assessment flag.")] bool safeToAutoRun = false) =>
-        dispatcher.InvokeAsync("RunCommand", new { commandLine, commandId, cwd, background, notifyOnCompletion, outputCharacterCount, safeToAutoRun });
+        vs.RunCommandAsync(commandLine, commandId, cwd, background, notifyOnCompletion, outputCharacterCount, safeToAutoRun);
 
     [Tool("TodoList", "Set or update the agent session todo list checklist.")]
     public Task<string> TodoList(
         [Description("List of task items.")] string[]? todos = null) =>
-        dispatcher.InvokeAsync("TodoList", new { todos });
+        vs.TodoListAsync(todos);
 }

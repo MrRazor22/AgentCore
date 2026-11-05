@@ -54,4 +54,31 @@ public static class LLMLayerExtensions
         }
         return llm.Add(new InputGuardrailLayer(guardrail, llm));
     }
+
+    public static ILLM UseRateLimit(
+        this ILLM llm,
+        IRateLimitPolicy policy,
+        TimeSpan maxWait = default)
+    {
+        ArgumentNullException.ThrowIfNull(llm);
+        ArgumentNullException.ThrowIfNull(policy);
+        if (llm.Find<RateLimitLayer>() is { } existing)
+        {
+            existing.Policy = policy;
+            existing.MaxWait = maxWait;
+            return llm;
+        }
+        return llm.Add(new RateLimitLayer(policy, maxWait, llm));
+    }
+
+    public static ILLM UseRateLimit(
+        this ILLM llm,
+        double capacity,
+        double refillPerSecond,
+        TimeSpan maxWait = default)
+    {
+        return llm.UseRateLimit(new TokenBucket(capacity, refillPerSecond), maxWait);
+    }
 }
+
+

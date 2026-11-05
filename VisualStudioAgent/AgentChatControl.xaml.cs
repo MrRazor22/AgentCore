@@ -14,7 +14,7 @@ public partial class AgentChatControl : UserControl
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly IHostProcessManager _hostManager;
-    private readonly IVsAdapter _vsAdapter;
+    private readonly VsAdapter _vsAdapter;
     private readonly ITodoManager _todoManager;
 
     public AgentChatControl()
@@ -22,7 +22,7 @@ public partial class AgentChatControl : UserControl
         InitializeComponent();
         _todoManager = new TodoManager();
         _vsAdapter = new VsAdapter(new VsEditorService(), new VsSearchService(), new VsTerminalService(), _todoManager);
-        _hostManager = new HostProcessManager();
+        _hostManager = new HostProcessManager(_vsAdapter);
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -68,29 +68,12 @@ public partial class AgentChatControl : UserControl
         }
     }
 
-    private async Task HandleHostMessageAsync(string line)
+    private Task HandleHostMessageAsync(string line)
     {
-        try
-        {
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-            if (root.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "tool_call")
-            {
-                string id = root.GetProperty("id").GetString() ?? "";
-                string name = root.GetProperty("name").GetString() ?? "";
-                var args = root.TryGetProperty("args", out var a) ? a : default;
-
-                var (result, isError) = await _vsAdapter.DispatchAsync(name, args);
-                var responseJson = JsonSerializer.Serialize(new { type = "tool_result", id, result, error = isError }, JsonOpts);
-                await _hostManager.SendAsync(responseJson);
-                return;
-            }
-        }
-        catch { }
-
         _ = webView.Dispatcher.InvokeAsync(() =>
         {
             try { webView.CoreWebView2?.PostWebMessageAsString(line); } catch { }
         });
+        return Task.CompletedTask;
     }
 }

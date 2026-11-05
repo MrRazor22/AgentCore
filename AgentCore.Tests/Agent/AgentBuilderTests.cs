@@ -37,6 +37,16 @@ public class AgentRuntimeTests
     }
 
     [Fact]
+    public async Task AddTool_WithToolCollection_DoesNotCauseStackOverflow()
+    {
+        IToolbox toolbox = new Toolbox().AddTool<StaticTestTools>();
+        object toolsObj = (await toolbox.GetToolsAsync()).ToList();
+
+        var newToolbox = new Toolbox().AddTool(toolsObj);
+        Assert.Equal(2, (await newToolbox.GetToolsAsync()).Count);
+    }
+
+    [Fact]
     public void Constructor_WithoutProvider_ThrowsArgumentNullException()
     {
         Assert.Throws<ArgumentNullException>(() => new Agent(null!));
