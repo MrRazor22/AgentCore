@@ -1,8 +1,9 @@
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
 
 namespace AgentCore.LLM;
+
+using Tool = AgentCore.Tool.Tool;
 
 public class LLMLayer(ILLM? inner = null) : ILLM, ILayer<ILLM>
 {
@@ -12,7 +13,7 @@ public class LLMLayer(ILLM? inner = null) : ILLM, ILayer<ILLM>
 
     public virtual IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         CancellationToken ct = default)
         => Inner.GenerateAsync(messages, tools, responseSchema, ct);

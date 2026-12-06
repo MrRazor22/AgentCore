@@ -7,25 +7,20 @@ using Xunit;
 
 namespace AgentCore.Tests.Tool;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class ApprovalLayerDuplicateIdTests
 {
-    private class DummyTool(string name) : ITool
+    private class DummyTool(string name)
     {
-        public ToolDefinition Definition { get; } = new(name, "Dummy Description", new JsonSchemaBuilder().Type<object>().Build());
-
-        public async IAsyncEnumerable<IAgentEvent> InvokeStreamingAsync(
-            string callId,
-            JsonObject arguments,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-        {
-            yield return new ToolResult(callId, [new Text($"Output for {Definition.Name}")]);
-        }
+        public Tool ToTool() => new(name, "Dummy Description", new JsonSchemaBuilder().Type<object>().Build());
+        public static implicit operator Tool(DummyTool dt) => dt.ToTool();
     }
 
-    private class MockTooling(ITool tool) : IToolbox
+    private class MockTooling(Tool tool) : IToolbox
     {
-        public ValueTask<IReadOnlyList<ToolDefinition>> GetDefinitionsAsync(CancellationToken ct = default)
-            => new([tool.Definition]);
+        public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default)
+            => new([tool]);
 
         public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
             IReadOnlyList<ToolCall> calls,
@@ -43,15 +38,13 @@ public class ApprovalLayerDuplicateIdTests
     [Fact]
     public async Task ExecuteAsync_DuplicateOrEmptyCallIds_PreservesOrderWithoutException()
     {
-        var tool = new DummyTool("test_tool");
+        var tool = new DummyTool("test_tool").ToTool();
         var approvalLayer = new ToolApprovalLayer((call, ct) => Task.FromResult<IContent?>(null));
         var mockInner = new MockTooling(tool);
 
-        // Attach inner tooling via internal Attach method using reflection for test isolation
         var attachMethod = typeof(ToolboxLayer).GetMethod("Attach", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         attachMethod!.Invoke(approvalLayer, new object[] { mockInner });
 
-        // Tool calls with duplicate and empty IDs ["", "", "1", "1"]
         var calls = new[]
         {
             new ToolCall("", "test_tool"),

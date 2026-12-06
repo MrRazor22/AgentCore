@@ -8,6 +8,8 @@ using Xunit;
 
 namespace AgentCore.Tests;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class RetryLayerTests
 {
     private class MockLLM : ILLM
@@ -22,7 +24,7 @@ public class RetryLayerTests
 
         public IAsyncEnumerable<IMessageEvent> GenerateAsync(
             IReadOnlyList<Message> messages,
-            IReadOnlyList<ToolDefinition>? tools = null,
+            IReadOnlyList<Tool>? tools = null,
             JsonSchema? responseSchema = null,
             CancellationToken ct = default)
         {

@@ -14,6 +14,8 @@ using Xunit;
 
 namespace AgentCore.Tests
 {
+    using Tool = AgentCore.Tool.Tool;
+
     public class EdgeCaseTests
     {
         private class TestDto
@@ -55,7 +57,7 @@ namespace AgentCore.Tests
 
             public IAsyncEnumerable<IMessageEvent> GenerateAsync(
                 IReadOnlyList<Message> messages,
-                IReadOnlyList<ToolDefinition>? tools = null,
+                IReadOnlyList<Tool>? tools = null,
                 JsonSchema? responseSchema = null,
                 CancellationToken ct = default)
             {
@@ -69,22 +71,24 @@ namespace AgentCore.Tests
             }
         }
 
-        private class TestExecutionTool(string name, int delayMs = 0) : ITool
+        private class TestExecutionTool(string name, int delayMs = 0)
         {
-            public ToolDefinition Definition { get; } = new(name, "Mock Tool Description", new(new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }));
+            public string Name => name;
+            public Tool ToTool() => new(name, "Mock Tool Description", new(new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }), InvokeStreamingAsync);
+            public static implicit operator Tool(TestExecutionTool t) => t.ToTool();
             public List<string> ExecutionLog { get; } = new();
 
             public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
                 JsonObject arguments,
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
             {
-                ExecutionLog.Add($"Started {Definition.Name}");
+                ExecutionLog.Add($"Started {name}");
                 if (delayMs > 0)
                 {
                     await Task.Delay(delayMs, ct);
                 }
-                ExecutionLog.Add($"Completed {Definition.Name}");
-                yield return new Text($"Result of {Definition.Name}");
+                ExecutionLog.Add($"Completed {name}");
+                yield return new Text($"Result of {name}");
             }
         }
 

@@ -7,7 +7,9 @@ using AgentCore.Tool;
 
 namespace AgentCore.MultiAgent.Tools;
 
-public sealed class SendAgentTool(IAgentTeam team, string sender) : ITool
+using Tool = AgentCore.Tool.Tool;
+
+public sealed class SendAgentTool(IAgentTeam team, string sender)
 {
     private static readonly JsonSchema Schema = new JsonSchemaBuilder()
         .Type<object>()
@@ -16,10 +18,13 @@ public sealed class SendAgentTool(IAgentTeam team, string sender) : ITool
         .AddProperty("notify_interval_seconds", new JsonSchemaBuilder().Type<int>().Description("Optional interval in seconds to receive progress status updates while the agent executes.").Build(), required: false)
         .Build();
 
-    public ToolDefinition Definition => new(
+    public Tool ToTool() => new(
         "send_agent",
         FormatDescription(),
-        Schema);
+        Schema,
+        InvokeStreamingAsync);
+
+    public static implicit operator Tool(SendAgentTool tool) => tool.ToTool();
 
     public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
         JsonObject arguments,

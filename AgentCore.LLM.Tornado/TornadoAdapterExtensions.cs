@@ -11,6 +11,8 @@ using ToolCall = AgentCore.LLM.Chat.ToolCall;
 
 namespace AgentCore.LLM.Tornado;
 
+using Tool = AgentCore.Tool.Tool;
+
 public static class TornadoAdapterExtensions
 {
     public static ChatMessageRoles ToTornadoRole(this Role role) => role switch
@@ -103,9 +105,9 @@ public static class TornadoAdapterExtensions
         return tornadoMsg;
     }
 
-    public static LlmTornado.Common.Tool ToTornadoTool(this ToolDefinition tool)
+    public static LlmTornado.Common.Tool ToTornadoTool(this Tool tool)
     {
-        var jsonElem = tool.ParametersSchema.ToJsonElement();
+        var jsonElem = tool.Parameters.ToJsonElement();
         var fn = new ToolFunction(tool.Name, tool.Description, jsonElem);
         return new LlmTornado.Common.Tool(fn);
     }

@@ -3,23 +3,18 @@ using System.Runtime.CompilerServices;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
 
 namespace AgentCore.Layers.LLM;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class RateLimitExceededException(string message) : Exception(message);
 
-/// <summary>
-/// ATA Policy (π): Pure rate limiting strategy contract.
-/// </summary>
 public interface IRateLimitPolicy
 {
     ValueTask<bool> AcquireAsync(double cost = 1.0, TimeSpan maxWait = default, CancellationToken ct = default);
 }
 
-/// <summary>
-/// Thread-safe token bucket policy implementation of π.
-/// </summary>
 public sealed class TokenBucket(double capacity, double refillPerSecond) : IRateLimitPolicy
 {
     private readonly double _capacity = capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity));
@@ -57,9 +52,6 @@ public sealed class TokenBucket(double capacity, double refillPerSecond) : IRate
     }
 }
 
-/// <summary>
-/// ATA Layer (λ: P -> P): Endomorphic decorator transparently enforcing rate policy on ILLM.
-/// </summary>
 public sealed class RateLimitLayer(IRateLimitPolicy policy, TimeSpan maxWait = default, ILLM? inner = null) : LLMLayer(inner)
 {
     public IRateLimitPolicy Policy { get; set; } = policy ?? throw new ArgumentNullException(nameof(policy));
@@ -67,7 +59,7 @@ public sealed class RateLimitLayer(IRateLimitPolicy policy, TimeSpan maxWait = d
 
     public override async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {

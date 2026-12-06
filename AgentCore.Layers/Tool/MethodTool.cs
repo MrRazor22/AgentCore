@@ -11,6 +11,8 @@ using AgentCore.LLM.Schema;
 
 namespace AgentCore.Tool.Tools;
 
+using Tool = AgentCore.Tool.Tool;
+
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class ToolAttribute(string? name = null, string? description = null) : Attribute
 {
@@ -18,7 +20,7 @@ public sealed class ToolAttribute(string? name = null, string? description = nul
     public string? Description { get; } = description;
 }
 
-public sealed class MethodTool : ITool
+public sealed class MethodTool
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -32,7 +34,10 @@ public sealed class MethodTool : ITool
     private readonly Func<JsonObject, CancellationToken, object?>[] _extractors;
     private readonly Func<Task, object?>? _taskResultGetter;
 
-    public ToolDefinition Definition { get; }
+    public string Name { get; }
+    public string Description { get; }
+    public JsonSchema Parameters { get; }
+    public IReadOnlyList<IMetadata>? Metadata { get; }
 
     public MethodTool(
         MethodInfo method,
@@ -51,15 +56,30 @@ public sealed class MethodTool : ITool
 
         var metadata = method.GetCustomAttributes().OfType<IMetadata>().Concat(extraMetadata ?? []).ToList();
         var toolAttr = method.GetCustomAttribute<ToolAttribute>();
-        var toolName = !string.IsNullOrWhiteSpace(name) ? name : toolAttr?.Name ?? method.Name;
-        var toolDesc = description ?? toolAttr?.Description ?? method.GetCustomAttribute<DescriptionAttribute>()?.Description ?? toolName;
-        Definition = new(toolName, toolDesc, schema ?? BuildSchema(method), metadata.Count > 0 ? metadata : null);
+        Name = !string.IsNullOrWhiteSpace(name) ? name : toolAttr?.Name ?? method.Name;
+        Description = description ?? toolAttr?.Description ?? method.GetCustomAttribute<DescriptionAttribute>()?.Description ?? Name;
+        Parameters = schema ?? BuildSchema(method);
+        Metadata = metadata.Count > 0 ? metadata : null;
 
         if (typeof(Task).IsAssignableFrom(method.ReturnType) && method.ReturnType.IsGenericType)
         {
             var p = Expression.Parameter(typeof(Task), "t");
-            _taskResultGetter = Expression.Lambda<Func<Task, object?>>(Expression.Convert(Expression.Property(Expression.Convert(p, method.ReturnType), "Result"), typeof(object)), p).Compile();
+            _taskResultGetter = Expression.Lambda<Func<Task, object?>>(
+                Expression.Convert(Expression.Property(Expression.Convert(p, method.ReturnType), "Result"), typeof(object)), p).Compile();
         }
+    }
+
+    public Tool ToTool() => new(Name, Description, Parameters, InvokeStreamingAsync, Metadata);
+    public static implicit operator Tool(MethodTool mt) => mt.ToTool();
+
+    public static IReadOnlyList<Tool> FromInstance(object instance, IEnumerable<IMetadata>? metadata = null)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        var flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+        return instance.GetType().GetMethods(flags)
+            .Where(m => m.GetCustomAttribute<ToolAttribute>() != null)
+            .Select(m => new MethodTool(m, m.IsStatic ? null : instance, extraMetadata: metadata).ToTool())
+            .ToArray();
     }
 
     public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(

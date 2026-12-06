@@ -1,9 +1,10 @@
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
 
 namespace AgentCore.Benchmarks;
+
+using Tool = AgentCore.Tool.Tool;
 
 public sealed class MockLLM : ILLM
 {
@@ -11,7 +12,7 @@ public sealed class MockLLM : ILLM
 
     public async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         CancellationToken ct = default)
     {

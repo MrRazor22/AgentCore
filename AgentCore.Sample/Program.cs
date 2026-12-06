@@ -37,7 +37,7 @@ var agent2 = new Agent(
         .AddTool(testTool)
         .UseToolDiscovery()
 );
-var tools = await agent2.Toolbox.GetDefinitionsAsync();
+var tools = await agent2.Toolbox.GetToolsAsync();
 Console.WriteLine($"Agent2 Created: Registered tools count = {tools.Count}, First = {tools[0].Name}");
 
 // -------------------------------------------------------------
@@ -103,9 +103,10 @@ Console.WriteLine("\n=== All Scenarios Verified Successfully ===");
 
 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
 
-public sealed class MockTool(string name, string desc) : ITool
+public sealed class MockTool(string name, string desc)
 {
-    public ToolDefinition Definition { get; } = new(name, desc, new AgentCore.LLM.Schema.JsonSchema(new JsonObject()));
+    public Tool ToTool() => new(name, desc, new AgentCore.LLM.Schema.JsonSchema(new JsonObject()), InvokeStreamingAsync);
+    public static implicit operator Tool(MockTool m) => m.ToTool();
     public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(JsonObject arguments, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         yield return new Text("tool output");

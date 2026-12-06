@@ -1,7 +1,10 @@
-using AgentCore.LLM.Chat;
 using System.Reflection;
+using AgentCore.LLM.Chat;
+using AgentCore.Tool;
 
 namespace AgentCore.Tool.Tools;
+
+using Tool = AgentCore.Tool.Tool;
 
 public static class MethodToolExtensions
 {
@@ -12,9 +15,9 @@ public static class MethodToolExtensions
     {
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(instance);
-        if (instance is ITool tool)
+        if (instance is Tool tool)
             return toolbox.AddTool([tool]);
-        if (instance is IEnumerable<ITool> tools)
+        if (instance is IEnumerable<Tool> tools)
             return toolbox.AddTool(tools);
 
         return toolbox.AddTool(instance.GetType(), instance, metadata);
@@ -27,7 +30,7 @@ public static class MethodToolExtensions
 
         var tools = type.GetMethods(flags)
             .Where(m => m.GetCustomAttribute<ToolAttribute>() != null)
-            .Select(m => (ITool)new MethodTool(m, m.IsStatic ? null : target, extraMetadata: metadata));
+            .Select(m => new MethodTool(m, m.IsStatic ? null : target, extraMetadata: metadata).ToTool());
 
         return toolbox.AddTool(tools);
     }

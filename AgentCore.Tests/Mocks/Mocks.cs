@@ -7,6 +7,8 @@ using System.Runtime.CompilerServices;
 
 namespace AgentCore.Tests;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class MockLLMProvider : ILLM
 {
     private readonly Queue<Func<CancellationToken, IAsyncEnumerable<IMessageEvent>>> _responses = new();
@@ -15,7 +17,7 @@ public class MockLLMProvider : ILLM
     public int ReservedTokens { get; set; } = 512;
 
     public List<IReadOnlyList<Message>> CapturedMessages { get; } = new();
-    public List<IReadOnlyList<ToolDefinition>?> CapturedTools { get; } = new();
+    public List<IReadOnlyList<Tool>?> CapturedTools { get; } = new();
     public List<JsonSchema?> CapturedResponseSchemas { get; } = new();
 
     public int CallCount => CapturedMessages.Count;
@@ -115,12 +117,9 @@ public class MockLLMProvider : ILLM
         }
     }
 
-
-
-
     public IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         CancellationToken ct = default)
     {
@@ -165,22 +164,15 @@ public class MockTooling : IToolbox
             calls.Select(_ => (IContent)new Text("Success")).ToList()
         );
 
-    public IReadOnlyList<ITool> Tools { get; set; } = [];
+    public IReadOnlyList<Tool> Tools { get; set; } = [];
 
-    public ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default)
+    public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default)
         => new(Tools);
 
-    public IReadOnlyList<ToolDefinition> Definitions
+    public IReadOnlyList<Tool> Definitions
     {
-        get => Tools.Select(t => t.Definition).ToArray();
-        set => Tools = value.Select(d => (ITool)new MockTool(d)).ToArray();
-    }
-
-    private class MockTool(ToolDefinition def) : ITool
-    {
-        public ToolDefinition Definition => def;
-        public IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(System.Text.Json.Nodes.JsonObject arguments, CancellationToken ct = default)
-            => throw new NotImplementedException();
+        get => Tools;
+        set => Tools = value;
     }
 
     public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(

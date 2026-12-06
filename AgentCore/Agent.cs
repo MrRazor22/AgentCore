@@ -56,11 +56,11 @@ public sealed class Agent(
             if (++iterations > MaxIterations)
                 throw new InvalidOperationException($"Execution exceeded maximum limit of {MaxIterations} iterations.");
 
-            var toolDefs = await Toolbox.GetDefinitionsAsync(ct).ConfigureAwait(false);
+            var tools = await Toolbox.GetToolsAsync(ct).ConfigureAwait(false);
             List<Message> prompt = [new Message(Role.System, Instructions), .. messages];
 
             toolCalls = null;
-            await foreach (var evt in Context.WriteAsync(LLM.GenerateAsync(prompt, toolDefs, ct: ct), ct))
+            await foreach (var evt in Context.WriteAsync(LLM.GenerateAsync(prompt, tools, ct: ct), ct))
             if (evt is MessageDelta { Content: { } c })
             {
                 if (c is ToolCall tc) (toolCalls ??= []).Add(tc);

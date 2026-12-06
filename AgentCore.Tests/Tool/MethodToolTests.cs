@@ -5,9 +5,12 @@ using System.Text.Json.Nodes;
 
 namespace AgentCore.Tests;
 
+using MethodTool = AgentCore.Tool.Tools.MethodTool;
+using Tool = AgentCore.Tool.Tool;
+
 internal static class MethodToolTestExtensions
 {
-    public static async Task<IReadOnlyList<IContent>> InvokeAsync(this ITool tool, JsonObject arguments, CancellationToken ct = default)
+    public static async Task<IReadOnlyList<IContent>> InvokeAsync(this MethodTool tool, JsonObject arguments, CancellationToken ct = default)
     {
         var results = new List<IContent>();
         await foreach (var evt in tool.InvokeStreamingAsync(arguments, ct))

@@ -8,6 +8,8 @@ using AgentCore.Tool.Tools;
 
 namespace AgentCore.Tests;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class AgentRuntimeTests
 {
     private class StaticTestTools
@@ -82,7 +84,7 @@ public class AgentRuntimeTests
 
     private class TestLlmDecorator(string name, List<string> callOrder, ILLM? inner = null) : LLMLayer(inner)
     {
-        public override IAsyncEnumerable<IMessageEvent> GenerateAsync(IReadOnlyList<Message> messages, IReadOnlyList<ToolDefinition>? tools = null, JsonSchema? responseSchema = null, CancellationToken ct = default)
+        public override IAsyncEnumerable<IMessageEvent> GenerateAsync(IReadOnlyList<Message> messages, IReadOnlyList<Tool>? tools = null, JsonSchema? responseSchema = null, CancellationToken ct = default)
         {
             callOrder.Add(name);
             return base.GenerateAsync(messages, tools, responseSchema, ct);

@@ -3,11 +3,14 @@ using AgentCore.Layers.Tools;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.Tool;
-using AgentCore.Tool.Tools;
 using System.ComponentModel;
 using System.Text.Json.Nodes;
 
 namespace AgentCore.Tests;
+
+using Tool = AgentCore.Tool.Tool;
+using ToolAttribute = AgentCore.Tool.Tools.ToolAttribute;
+using MethodTool = AgentCore.Tool.Tools.MethodTool;
 
 internal record ToolExecutionResult(string CallId, IReadOnlyList<IContent> Contents)
 {
@@ -29,7 +32,6 @@ internal static class ToolingTestExtensions
 
 public class ToolingTests
 {
-
     public class SampleTools
     {
         [Description("Add two integers")]
@@ -45,7 +47,7 @@ public class ToolingTests
         var tooling = new Toolbox([tool]);
 
         var args = new JsonObject { ["a"] = 10, ["b"] = 15 };
-        var toolCall = new ToolCall("call_1", tool.Definition.Name, args.ToJsonString());
+        var toolCall = new ToolCall("call_1", tool.Name, args.ToJsonString());
 
         var toolResult = await tooling.ExecuteAsync(toolCall);
 
@@ -61,9 +63,8 @@ public class ToolingTests
 
         var tooling = new Toolbox([tool]);
 
-        // Missing parameter "b" which is required
         var args = new JsonObject { ["a"] = 10 };
-        var toolCall = new ToolCall("call_1", tool.Definition.Name, args.ToJsonString());
+        var toolCall = new ToolCall("call_1", tool.Name, args.ToJsonString());
 
         var toolResult = await tooling.ExecuteAsync(toolCall);
 
@@ -78,7 +79,7 @@ public class ToolingTests
         var tool = new MethodTool(method, new SampleTools());
         var tooling = new Toolbox([tool]);
 
-        var toolCall = new ToolCall("call_1", tool.Definition.Name, "{\"a\": 10, malformed}");
+        var toolCall = new ToolCall("call_1", tool.Name, "{\"a\": 10, malformed}");
         var toolResult = await tooling.ExecuteAsync(toolCall);
 
         var resultText = toolResult.ToString();
@@ -121,24 +122,17 @@ public class ToolingTests
         var tool = new MethodTool(method, new SampleTools());
         var tooling = new Toolbox([tool]);
 
-        var defs = await tooling.GetDefinitionsAsync();
+        var tools = await tooling.GetToolsAsync();
 
-        var def = Assert.Single(defs);
-        Assert.Equal(tool.Definition.Name, def.Name);
+        var def = Assert.Single(tools);
+        Assert.Equal(tool.Name, def.Name);
     }
 
-    private class NullNameTool(string name) : ITool
+    private class NullNameTool(string name)
     {
-        public ToolDefinition Definition { get; } = !string.IsNullOrWhiteSpace(name)
+        public Tool ToTool() => !string.IsNullOrWhiteSpace(name)
             ? new(name, "desc", new LLM.Schema.JsonSchemaBuilder().Type<object>().Build())
             : throw new ArgumentException("Name cannot be null or whitespace", nameof(name));
-
-        public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
-            JsonObject arguments,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-        {
-            yield break;
-        }
     }
 
     [Theory]
@@ -147,7 +141,7 @@ public class ToolingTests
     [InlineData("   ")]
     public void Tool_Constructor_GuardsAgainstNullOrEmptyNames(string? invalidName)
     {
-        Assert.ThrowsAny<ArgumentException>(() => new NullNameTool(invalidName!));
+        Assert.ThrowsAny<ArgumentException>(() => new NullNameTool(invalidName!).ToTool());
     }
 
     public class SampleAddTool
@@ -159,15 +153,36 @@ public class ToolingTests
     [Fact]
     public async Task ToolingLayer_AnonymousMiddleware_InterceptsExecution()
     {
+        var method = typeof(SampleTools).GetMethod(nameof(SampleTools.Add))!;
+        var tool = new MethodTool(method, new SampleTools());
+        var tooling = new Toolbox([tool]);
+
         bool intercepted = false;
-        var tooling = new ToolboxLayer(new Toolbox(), (calls, next, ct) =>
+        var layer = new DelegateToolboxLayer(tooling, async (calls, ct) =>
         {
             intercepted = true;
-            return next.ExecuteAsync(calls, ct);
+            return await tooling.ExecuteAsync(calls, ct).ToMessagesAsync(ct: ct);
         });
 
-        await foreach (var _ in tooling.ExecuteAsync([])) { }
+        var call = new ToolCall("call_1", "Add", "{\"a\": 2, \"b\": 3}");
+        var msgs = await layer.ExecuteAsync([call]).ToMessagesAsync();
 
         Assert.True(intercepted);
+        Assert.Single(msgs);
+    }
+
+    private sealed class DelegateToolboxLayer(IToolbox inner, Func<IReadOnlyList<ToolCall>, CancellationToken, Task<IReadOnlyList<Message>>> interceptor) : ToolboxLayer(inner)
+    {
+        public override async IAsyncEnumerable<IMessageEvent> ExecuteAsync(IReadOnlyList<ToolCall> calls, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            var msgs = await interceptor(calls, ct);
+            foreach (var msg in msgs)
+            {
+                yield return new MessageStart(msg.Role, Id: msg.Id);
+                foreach (var content in msg.Contents)
+                    yield return new MessageDelta(msg.Id, Content: content);
+                yield return new MessageEnd(Id: msg.Id);
+            }
+        }
     }
 }

@@ -12,6 +12,8 @@ using Xunit;
 
 namespace AgentCore.Tests.Tool;
 
+using Tool = AgentCore.Tool.Tool;
+
 internal static class ApprovalTestExtensions
 {
     public static async Task<ToolResult> ExecuteAsync(this ToolboxLayer layer, ToolCall call)
@@ -27,9 +29,10 @@ internal static class ApprovalTestExtensions
 
 public class ApprovalLayerTests
 {
-    private class TestTool(string name) : ITool
+    private class TestTool(string name)
     {
-        public ToolDefinition Definition { get; } = new(name, "Test tool", new JsonSchemaBuilder().Type<object>().Build());
+        public Tool ToTool() => new(name, "Test tool", new JsonSchemaBuilder().Type<object>().Build());
+        public static implicit operator Tool(TestTool t) => t.ToTool();
         public async IAsyncEnumerable<IAgentEvent> InvokeStreamingAsync(
             string callId,
             JsonObject arguments,
@@ -43,8 +46,8 @@ public class ApprovalLayerTests
     {
         public bool ExecuteCalled { get; private set; }
 
-        public ValueTask<IReadOnlyList<ToolDefinition>> GetDefinitionsAsync(CancellationToken ct = default)
-            => new(Array.Empty<ToolDefinition>());
+        public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default)
+            => new(Array.Empty<Tool>());
 
         public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
             IReadOnlyList<ToolCall> calls,
@@ -193,7 +196,7 @@ public class ApprovalLayerTests
 
     private class TimedMockTooling : IToolbox
     {
-        public ValueTask<IReadOnlyList<ToolDefinition>> GetDefinitionsAsync(CancellationToken ct = default) => new(Array.Empty<ToolDefinition>());
+        public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default) => new(Array.Empty<Tool>());
 
         public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
             IReadOnlyList<ToolCall> calls,

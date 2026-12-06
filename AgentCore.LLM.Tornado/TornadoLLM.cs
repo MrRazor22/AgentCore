@@ -17,6 +17,8 @@ using LlmTornado.Responses.Events;
 
 namespace AgentCore.LLM.Tornado;
 
+using Tool = AgentCore.Tool.Tool;
+
 /// <summary>
 /// Adapts LLMTornado to the AgentCore ILLM event-streaming interface via direct SSE streaming.
 /// Preserves real-time token-by-token streaming for reasoning, text, and tool-call deltas.
@@ -39,7 +41,7 @@ public sealed class TornadoLLM(TornadoApi api, ChatModel model) : ILLM
     }
     public async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {

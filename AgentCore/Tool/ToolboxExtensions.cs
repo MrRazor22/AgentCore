@@ -1,15 +1,12 @@
+using System.Text.Json.Nodes;
+using AgentCore.LLM.Chat;
+using AgentCore.LLM.Schema;
+
 namespace AgentCore.Tool;
 
 public static class ToolboxExtensions
 {
-    public static async ValueTask<IReadOnlyList<ToolDefinition>> GetDefinitionsAsync(this IToolbox toolbox, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(toolbox);
-        var tools = await toolbox.GetToolsAsync(ct).ConfigureAwait(false);
-        return tools.Select(t => t.Definition).ToArray();
-    }
-
-    public static IToolbox AddTool(this IToolbox toolbox, ITool tool)
+    public static IToolbox AddTool(this IToolbox toolbox, Tool tool)
     {
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(tool);
@@ -17,13 +14,22 @@ public static class ToolboxExtensions
         return toolbox;
     }
 
-    public static IToolbox AddTool(this IToolbox toolbox, IEnumerable<ITool> tools)
+    public static IToolbox AddTool(this IToolbox toolbox, IEnumerable<Tool> tools)
     {
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(tools);
         toolbox.Find<Toolbox>()?.Add(tools);
         return toolbox;
     }
+
+    public static IToolbox AddTool(
+        this IToolbox toolbox,
+        string name,
+        string description,
+        JsonSchema parameters,
+        Func<JsonObject, CancellationToken, IAsyncEnumerable<IContentEvent>> invoker,
+        IReadOnlyList<IMetadata>? metadata = null)
+        => toolbox.AddTool(new Tool(name, description, parameters, invoker, metadata));
 
     public static IToolbox Add(this IToolbox pipeline, IToolbox layer)
     {

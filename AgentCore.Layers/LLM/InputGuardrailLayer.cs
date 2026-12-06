@@ -1,10 +1,11 @@
+using System.Runtime.CompilerServices;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
-using System.Runtime.CompilerServices;
 
 namespace AgentCore.Layers.LLM;
+
+using Tool = AgentCore.Tool.Tool;
 
 public delegate ValueTask<IReadOnlyList<IContent>?> InputGuardrail(
     IReadOnlyList<Message> messages,
@@ -16,7 +17,7 @@ public sealed class InputGuardrailLayer(InputGuardrail guardrail, ILLM? inner = 
 
     public override async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {

@@ -3,14 +3,15 @@ using System.Text.Json.Nodes;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
 using AgentCore.Tool;
-using AgentCore.Tool.Tools;
 
 namespace AgentCore.MultiAgent.Tools;
+
+using Tool = AgentCore.Tool.Tool;
 
 public sealed class CreateAgentTool(
     IAgentTeam team,
     string sender,
-    Agent template) : ITool
+    Agent template)
 {
     private readonly Agent _template = template ?? throw new ArgumentNullException(nameof(template));
 
@@ -21,10 +22,13 @@ public sealed class CreateAgentTool(
         .AddProperty("collaborators", new JsonSchemaBuilder().Type<string[]>().Description("Names of other existing agents this new agent is allowed to collaborate with (optional).").Build(), required: false)
         .Build();
 
-    public ToolDefinition Definition { get; } = new(
+    public Tool ToTool() => new(
         "create_agent",
         "Dynamically create a new specialized agent to collaborate in the team.",
-        Schema);
+        Schema,
+        InvokeStreamingAsync);
+
+    public static implicit operator Tool(CreateAgentTool tool) => tool.ToTool();
 
     public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
         JsonObject arguments,
@@ -42,17 +46,12 @@ public sealed class CreateAgentTool(
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sender };
 
         var tools = await _template.Toolbox.GetToolsAsync(ct).ConfigureAwait(false);
-        var tooling = new Toolbox(tools).AddTool(new SendAgentTool(team, name));
+        var tooling = new Toolbox(tools).AddTool(new SendAgentTool(team, name).ToTool());
         var newAgent = _template
             .With(instructions: [new Text(role)], toolbox: _ => tooling);
 
         team.Add(new TeamMember(name, newAgent, childCollaborators, description: role));
 
-        if (team.Members.TryGetValue(sender, out var creatorMember) && creatorMember.Collaborators != null)
-        {
-            creatorMember.Collaborators.Add(name);
-        }
-
-        yield return new Text($"Agent '{name}' created successfully and joined the team.");
+        yield return new Text($"Specialized agent '{name}' successfully created and added to the team.");
     }
 }

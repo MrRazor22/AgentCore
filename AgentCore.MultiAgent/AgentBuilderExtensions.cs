@@ -1,7 +1,6 @@
 using System.Text.Json;
 using AgentCore.MultiAgent.Tools;
 using AgentCore.Tool;
-using AgentCore.Tool.Tools;
 
 namespace AgentCore.MultiAgent;
 
@@ -18,7 +17,7 @@ public static class AgentTeamExtensions
         ArgumentNullException.ThrowIfNull(team);
         ArgumentNullException.ThrowIfNull(name);
 
-        agent.Toolbox.AddTool(new SendAgentTool(team, name));
+        agent.Toolbox.AddTool(new SendAgentTool(team, name).ToTool());
         var collabs = collaborators != null ? new HashSet<string>(collaborators, StringComparer.OrdinalIgnoreCase) : null;
         team.Add(new TeamMember(name, agent, collabs, description));
         return agent;
@@ -52,4 +51,3 @@ public static class AgentTeamExtensions
         return team;
     }
 }
-

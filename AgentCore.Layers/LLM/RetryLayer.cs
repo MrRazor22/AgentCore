@@ -6,6 +6,8 @@ using AgentCore.Tool;
 
 namespace AgentCore.Layers.LLM;
 
+using Tool = AgentCore.Tool.Tool;
+
 public sealed class RetryLayer : LLMLayer
 {
     private int _maxRetries;
@@ -57,7 +59,7 @@ public sealed class RetryLayer : LLMLayer
 
     public override async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {

@@ -6,14 +6,17 @@ using System.Text.Json.Nodes;
 
 namespace AgentCore.Tests;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class ToolingServiceTests
 {
-    private class FakeTool(string name, JsonSchema schema) : ITool
+    private class FakeTool(string name, JsonSchema schema)
     {
-        public ToolDefinition Definition { get; } = new(name, "Fake Description", schema);
-
         public Func<JsonObject, CancellationToken, Task<IReadOnlyList<IContent>>> Invoker { get; set; } =
             (args, ct) => Task.FromResult<IReadOnlyList<IContent>>([new Text("Result")]);
+
+        public Tool ToTool() => new(name, "Fake Description", schema, InvokeStreamingAsync);
+        public static implicit operator Tool(FakeTool t) => t.ToTool();
 
         public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
             JsonObject arguments,
@@ -30,7 +33,7 @@ public class ToolingServiceTests
     [Fact]
     public async Task ExecuteAsync_UnregisteredToolName_ReturnsErrorMessage()
     {
-        var tooling = new Toolbox(Array.Empty<ITool>());
+        var tooling = new Toolbox(Array.Empty<Tool>());
         var call = new ToolCall("call_1", "missing_tool");
 
         var result = await tooling.ExecuteAsync(call);
@@ -42,7 +45,7 @@ public class ToolingServiceTests
     [Fact]
     public async Task ExecuteAsync_EmptyToolName_ReturnsErrorMessage()
     {
-        var tooling = new Toolbox(Array.Empty<ITool>());
+        var tooling = new Toolbox(Array.Empty<Tool>());
         var call = new ToolCall("call_1", "");
 
         var result = await tooling.ExecuteAsync(call);
@@ -59,13 +62,12 @@ public class ToolingServiceTests
         {
             Invoker = (args, ct) => throw new InvalidOperationException("Tool implementation crashed")
         };
-        var tooling = new Toolbox(new[] { tool });
+        var tooling = new Toolbox(new[] { tool.ToTool() });
 
         var call = new ToolCall("call_1", "crash_tool");
 
         var result = await tooling.ExecuteAsync(call);
 
-        // Should NOT throw, but return error text
         var resultText = result.ToString();
         Assert.Contains("Tool implementation crashed", resultText);
     }
@@ -75,7 +77,7 @@ public class ToolingServiceTests
     {
         var schema = new LLM.Schema.JsonSchemaBuilder().Type<object>().Build();
         var tool = new FakeTool("null_tool", schema) { Invoker = (args, ct) => Task.FromResult<IReadOnlyList<IContent>>(Array.Empty<IContent>()) };
-        var tooling = new Toolbox(new[] { tool });
+        var tooling = new Toolbox(new[] { tool.ToTool() });
 
         var call = new ToolCall("call_1", "null_tool");
         var result = await tooling.ExecuteAsync(call);
@@ -92,7 +94,7 @@ public class ToolingServiceTests
         {
             Invoker = (args, ct) => Task.FromResult<IReadOnlyList<IContent>>([new Text("Explicit IContent")])
         };
-        var tooling = new Toolbox(new[] { tool });
+        var tooling = new Toolbox(new[] { tool.ToTool() });
 
         var call = new ToolCall("call_1", "content_tool");
         var result = await tooling.ExecuteAsync(call);
@@ -109,7 +111,7 @@ public class ToolingServiceTests
         {
             Invoker = (args, ct) => Task.FromResult<IReadOnlyList<IContent>>([new Text("{\"Key\":\"Val\"}")])
         };
-        var tooling = new Toolbox(new[] { tool });
+        var tooling = new Toolbox(new[] { tool.ToTool() });
 
         var call = new ToolCall("call_1", "object_tool");
         var result = await tooling.ExecuteAsync(call);
@@ -126,7 +128,7 @@ public class ToolingServiceTests
         {
             Invoker = async (args, ct) => { await Task.Delay(5000, ct); return [new Text("Done")]; }
         };
-        var tooling = new Toolbox(new[] { tool });
+        var tooling = new Toolbox(new[] { tool.ToTool() });
 
         var call = new ToolCall("call_1", "slow_tool");
         using var cts = new CancellationTokenSource();

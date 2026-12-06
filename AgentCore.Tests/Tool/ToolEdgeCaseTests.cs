@@ -11,6 +11,10 @@ using Xunit;
 
 namespace AgentCore.Tests.Tool;
 
+using Tool = AgentCore.Tool.Tool;
+using ToolAttribute = AgentCore.Tool.Tools.ToolAttribute;
+using MethodTool = AgentCore.Tool.Tools.MethodTool;
+
 public class ToolEdgeCaseTests
 {
     public class ComplexParamsTool
@@ -36,7 +40,7 @@ public class ToolEdgeCaseTests
     {
         var target = new ComplexParamsTool();
         var defs = MethodTool.FromInstance(target);
-        var toolbox = new ToolboxLayer(defs);
+        var toolbox = new Toolbox(defs);
 
         var args = new JsonObject
         {
@@ -46,16 +50,16 @@ public class ToolEdgeCaseTests
         };
 
         var call = new ToolCall("call_1", "ComplexAction", args.ToJsonString());
-        var results = new List<IAgentEvent>();
+        var results = new List<IMessageEvent>();
 
         await foreach (var evt in toolbox.ExecuteAsync([call]))
         {
             results.Add(evt);
         }
 
-        var delta = Assert.Single(results);
-        var msgDelta = Assert.IsType<MessageDelta>(delta);
-        var toolResult = Assert.IsType<ToolResult>(msgDelta.Content);
+        var delta = results.OfType<MessageDelta>().FirstOrDefault(d => d.Content is ToolResult);
+        Assert.NotNull(delta);
+        var toolResult = Assert.IsType<ToolResult>(delta.Content);
         Assert.False(toolResult.IsError);
         Assert.Contains("hello_77_alpha,beta", toolResult.Contents[0].ToString());
     }
@@ -65,19 +69,19 @@ public class ToolEdgeCaseTests
     {
         var target = new ComplexParamsTool();
         var defs = MethodTool.FromInstance(target);
-        var toolbox = new ToolboxLayer(defs);
+        var toolbox = new Toolbox(defs);
 
         var call = new ToolCall("call_err", "ThrowingAction", "{}");
-        var results = new List<IAgentEvent>();
+        var results = new List<IMessageEvent>();
 
         await foreach (var evt in toolbox.ExecuteAsync([call]))
         {
             results.Add(evt);
         }
 
-        var delta = Assert.Single(results);
-        var msgDelta = Assert.IsType<MessageDelta>(delta);
-        var toolResult = Assert.IsType<ToolResult>(msgDelta.Content);
+        var delta = results.OfType<MessageDelta>().FirstOrDefault(d => d.Content is ToolResult);
+        Assert.NotNull(delta);
+        var toolResult = Assert.IsType<ToolResult>(delta.Content);
         Assert.True(toolResult.IsError);
         Assert.Contains("Simulated tool crash", toolResult.Contents[0].ToString());
     }
@@ -87,19 +91,19 @@ public class ToolEdgeCaseTests
     {
         var target = new ComplexParamsTool();
         var defs = MethodTool.FromInstance(target);
-        var toolbox = new ToolboxLayer(defs);
+        var toolbox = new Toolbox(defs);
 
         var call = new ToolCall("call_bad", "ComplexAction", "{ invalid json !!");
-        var results = new List<IAgentEvent>();
+        var results = new List<IMessageEvent>();
 
         await foreach (var evt in toolbox.ExecuteAsync([call]))
         {
             results.Add(evt);
         }
 
-        var delta = Assert.Single(results);
-        var msgDelta = Assert.IsType<MessageDelta>(delta);
-        var toolResult = Assert.IsType<ToolResult>(msgDelta.Content);
+        var delta = results.OfType<MessageDelta>().FirstOrDefault(d => d.Content is ToolResult);
+        Assert.NotNull(delta);
+        var toolResult = Assert.IsType<ToolResult>(delta.Content);
         Assert.True(toolResult.IsError);
     }
 }

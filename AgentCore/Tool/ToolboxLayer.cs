@@ -8,8 +8,8 @@ public class ToolboxLayer(IToolbox? inner = null) : IToolbox, ILayer<IToolbox>
 
     public void Attach(IToolbox inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
 
-    public virtual ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default)
-        => Inner != null ? Inner.GetToolsAsync(ct) : new(Array.Empty<ITool>());
+    public virtual ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default)
+        => Inner != null ? Inner.GetToolsAsync(ct) : new(Array.Empty<Tool>());
 
     public virtual IAsyncEnumerable<IMessageEvent> ExecuteAsync(
         IReadOnlyList<ToolCall> calls,

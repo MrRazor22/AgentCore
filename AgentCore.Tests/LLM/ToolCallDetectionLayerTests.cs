@@ -8,6 +8,8 @@ using Xunit;
 
 namespace AgentCore.Tests.LLM;
 
+using Tool = AgentCore.Tool.Tool;
+
 public class ToolCallDetectionLayerTests
 {
     private class MockLLM : ILLM
@@ -16,7 +18,7 @@ public class ToolCallDetectionLayerTests
 
         public IAsyncEnumerable<IMessageEvent> GenerateAsync(
             IReadOnlyList<Message> messages,
-            IReadOnlyList<ToolDefinition>? tools = null,
+            IReadOnlyList<Tool>? tools = null,
             JsonSchema? responseSchema = null,
             CancellationToken ct = default)
         {
@@ -24,11 +26,12 @@ public class ToolCallDetectionLayerTests
         }
     }
 
-    private class DummyTool(string name) : ITool
+    private class DummyTool(string name)
     {
-        public ToolDefinition Definition { get; } = new(name, "Dummy desc", new AgentCore.LLM.Schema.JsonSchema(new JsonObject()));
-        public Task<IReadOnlyList<IContent>> InvokeAsync(JsonObject arguments, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<IContent>>([new Text("result")]);
+        public Tool ToTool() => new(name, "Dummy desc", new AgentCore.LLM.Schema.JsonSchema(new JsonObject()));
+        public static implicit operator Tool(DummyTool dt) => dt.ToTool();
+
+
     }
 
     private static void AttachMockInner(ToolCallDetectionLayer layer, ILLM mockInner)

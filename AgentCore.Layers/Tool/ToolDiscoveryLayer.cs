@@ -7,27 +7,30 @@ using AgentCore.Tool;
 
 namespace AgentCore.Layers.Tools;
 
+using Tool = AgentCore.Tool.Tool;
+
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
 public sealed class Discoverable(string? domain = null) : Attribute, IMetadata
 {
     public string? Domain { get; } = domain;
 }
 
-public sealed class ToolDiscoveryTool : ITool
+public sealed class ToolDiscoveryTool
 {
     private readonly ConcurrentDictionary<string, byte> _active = new(StringComparer.OrdinalIgnoreCase);
 
-    public Func<IReadOnlyList<ToolDefinition>>? CatalogProvider { get; set; }
+    public Func<IReadOnlyList<Tool>>? CatalogProvider { get; set; }
 
-    public ToolDefinition Definition { get; } = new(
+    public Tool ToTool() => new(
         "search_tools",
         "Searches available tools in catalog by keyword or domain to activate them into context.",
         new JsonSchemaBuilder()
             .Type<object>()
             .AddProperty("query", new JsonSchemaBuilder().Type<string>().Description("Search keyword or domain").Build(), required: true)
-            .Build());
+            .Build(),
+        InvokeStreamingAsync);
 
-    public bool IsActive(ToolDefinition tool) =>
+    public bool IsActive(Tool tool) =>
         tool.Metadata.Get<Discoverable>() == null || _active.ContainsKey(tool.Name);
 
     public async IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(
@@ -69,11 +72,11 @@ public sealed class ToolDiscoveryLayer(ToolDiscoveryTool tool, IToolbox? inner =
     public ToolDiscoveryTool Tool { get; private set; } = tool ?? throw new ArgumentNullException(nameof(tool));
     public void Configure(ToolDiscoveryTool tool) => Tool = tool ?? throw new ArgumentNullException(nameof(tool));
 
-    public override async ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default)
+    public override async ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default)
     {
         var innerTools = Inner != null ? await Inner.GetToolsAsync(ct).ConfigureAwait(false) : [];
-        Tool.CatalogProvider = () => innerTools.Select(t => t.Definition).ToArray();
-        return [.. innerTools.Where(t => Tool.IsActive(t.Definition)), Tool];
+        Tool.CatalogProvider = () => innerTools;
+        return [.. innerTools.Where(t => Tool.IsActive(t)), Tool.ToTool()];
     }
 
     public override async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
@@ -83,7 +86,7 @@ public sealed class ToolDiscoveryLayer(ToolDiscoveryTool tool, IToolbox? inner =
         var innerCalls = new List<ToolCall>();
         foreach (var call in calls)
         {
-            if (string.Equals(call.Name, Tool.Definition.Name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(call.Name, "search_tools", StringComparison.OrdinalIgnoreCase))
             {
                 var (args, _) = call.ParseArguments();
                 yield return new MessageStart(Role.Tool, Id: call.Id);
@@ -105,9 +108,7 @@ public sealed class ToolDiscoveryLayer(ToolDiscoveryTool tool, IToolbox? inner =
         if (innerCalls.Count > 0)
         {
             await foreach (var evt in base.ExecuteAsync(innerCalls, ct).ConfigureAwait(false))
-            {
                 yield return evt;
-            }
         }
     }
 }

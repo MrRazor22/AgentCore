@@ -1,7 +1,6 @@
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool.Tools;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Runtime.CompilerServices;
@@ -9,36 +8,26 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 
 namespace AgentCore.Tool;
-public sealed record ToolDefinition(
-    string Name,
-    string Description,
-    JsonSchema ParametersSchema,
-    IReadOnlyList<IMetadata>? Metadata = null);
 
-public interface ITool
-{
-    ToolDefinition Definition { get; }
-    IAsyncEnumerable<IContentEvent> InvokeStreamingAsync(JsonObject arguments, CancellationToken ct = default);
-}
 public interface IToolbox
 {
-    ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default);
+    ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default);
     IAsyncEnumerable<IMessageEvent> ExecuteAsync(IReadOnlyList<ToolCall> calls, CancellationToken ct = default);
 }
 
 public sealed class Toolbox : IToolbox
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ITool> _tools;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Tool> _tools;
 
-    public IReadOnlyList<ITool> Tools => _tools.Values.ToArray();
-    public ValueTask<IReadOnlyList<ITool>> GetToolsAsync(CancellationToken ct = default) => new(_tools.Values.ToArray());
+    public IReadOnlyList<Tool> Tools => _tools.Values.ToArray();
+    public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default) => new(_tools.Values.ToArray());
     public ILogger Logger { get; }
     public bool ParallelExecution { get; }
     public int? MaxConcurrency { get; }
     public TimeSpan? Timeout { get; }
 
     public Toolbox(
-        IEnumerable<ITool>? tools = null,
+        IEnumerable<Tool>? tools = null,
         ILogger<Toolbox>? logger = null,
         bool parallel = true,
         int? maxConcurrency = null,
@@ -48,21 +37,20 @@ public sealed class Toolbox : IToolbox
         ParallelExecution = parallel;
         MaxConcurrency = maxConcurrency;
         Timeout = timeout;
-        _tools = new System.Collections.Concurrent.ConcurrentDictionary<string, ITool>(StringComparer.OrdinalIgnoreCase);
+        _tools = new System.Collections.Concurrent.ConcurrentDictionary<string, Tool>(StringComparer.OrdinalIgnoreCase);
         if (tools != null)
         {
             foreach (var t in tools)
-                _tools[t.Definition.Name] = t;
+                _tools[t.Name] = t;
         }
     }
 
-    public void Add(IEnumerable<ITool> tools)
+    public void Add(IEnumerable<Tool> tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
         foreach (var t in tools)
-            _tools[t.Definition.Name] = t;
+            _tools[t.Name] = t;
     }
-
 
     public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
         IReadOnlyList<ToolCall> calls,
@@ -99,9 +87,15 @@ public sealed class Toolbox : IToolbox
             return;
         }
 
-        if (tool.Definition.ParametersSchema.Validate(args!) is { Count: > 0 } errors)
+        if (tool.Parameters.Validate(args!) is { Count: > 0 } errors)
         {
             await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [Fail(call.Name, string.Join("; ", errors))], isError: true)), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (tool.Invoker == null)
+        {
+            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [Fail(call.Name, $"Tool '{call.Name}' has no invoker.")], isError: true)), ct).ConfigureAwait(false);
             return;
         }
 
@@ -112,7 +106,7 @@ public sealed class Toolbox : IToolbox
         await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultStart(index, call.Id)), ct).ConfigureAwait(false);
         try
         {
-            await foreach (var evt in tool.InvokeStreamingAsync(args!, cts?.Token ?? ct).ConfigureAwait(false))
+            await foreach (var evt in tool.Invoker(args!, cts?.Token ?? ct).ConfigureAwait(false))
             {
                 if (evt is IToolResultContentEvent e)
                     await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, e)), ct).ConfigureAwait(false);

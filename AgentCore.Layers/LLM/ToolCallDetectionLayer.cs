@@ -1,35 +1,26 @@
-using AgentCore.LLM;
-using AgentCore.LLM.Chat;
-using AgentCore.LLM.Schema;
-using AgentCore.Tool;
-using AgentCore.Tool.Tools;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AgentCore.LLM;
+using AgentCore.LLM.Chat;
+using AgentCore.LLM.Schema;
 
 namespace AgentCore.Layers.LLM;
- 
+
+using Tool = AgentCore.Tool.Tool;
+
 public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, ILLM? inner = null) : LLMLayer(inner)
 {
-    public bool StopAfterFirstToolCall { get; set; } = stopAfterFirstToolCall; 
-    private static readonly Regex TagPattern = new(
-        @"[\[\(<](?<tag>[^\]\)>]*?tool[^\]\)>]*?)[\]\)>]\s*(?<content>[\s\S]*?)\s*[\[\(<]/\k<tag>[\]\)>]",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    private static readonly Regex MarkdownPattern = new(
-        @"```json\s*(?<json>\{[\s\S]*?\})\s*```",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-    private static readonly Regex XmlFuncPattern = new(
-        @"(?i)<function\s*(?:=|\bname\s*=)\s*""?(?<name>[a-zA-Z0-9_\-]+)""?\s*>", RegexOptions.Compiled);
-
-    private static readonly Regex XmlParamPattern = new(
-        @"<parameter\s*=\s*""?(?<name>[a-zA-Z0-9_\-]+)""?\s*>(?<val>[\s\S]*?)</parameter>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    public bool StopAfterFirstToolCall { get; set; } = stopAfterFirstToolCall;
+    private static readonly Regex TagPattern = new(@"[\[\(<](?<tag>[^\]\)>]*?tool[^\]\)>]*?)[\]\)>]\s*(?<content>[\s\S]*?)\s*[\[\(<]/\k<tag>[\]\)>]", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static readonly Regex MarkdownPattern = new(@"```json\s*(?<json>\{[\s\S]*?\})\s*```", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+    private static readonly Regex XmlFuncPattern = new(@"(?i)<function\s*(?:=|\bname\s*=)\s*""?(?<name>[a-zA-Z0-9_\-]+)""?\s*>", RegexOptions.Compiled);
+    private static readonly Regex XmlParamPattern = new(@"<parameter\s*=\s*""?(?<name>[a-zA-Z0-9_\-]+)""?\s*>(?<val>[\s\S]*?)</parameter>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public override IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
-        IReadOnlyList<ToolDefinition>? tools = null,
+        IReadOnlyList<Tool>? tools = null,
         JsonSchema? responseSchema = null,
         CancellationToken ct = default)
     {
@@ -55,12 +46,10 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
                     buffers[s.Index] = new();
                     eventIndex = Math.Max(eventIndex, s.Index + 1);
                     break;
-
                 case MessageDelta { Content: TextDelta d }:
                     if (!buffers.TryGetValue(d.Index, out var tb)) buffers[d.Index] = tb = new();
                     tb.Append(d.Text);
                     break;
-
                 case MessageDelta { Content: TextEnd te } when buffers.Remove(te.Index, out var sb):
                     foreach (var parsedEvt in EmitParsedText(sb.ToString()))
                     {
@@ -68,20 +57,16 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
                         if (parsedEvt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
                     }
                     break;
-
                 case MessageEnd:
                     foreach (var (_, sb) in buffers)
-                    {
                         foreach (var parsedEvt in EmitParsedText(sb.ToString()))
                         {
                             yield return parsedEvt;
                             if (parsedEvt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
                         }
-                    }
                     buffers.Clear();
                     yield return evt;
                     break;
-
                 default:
                     yield return evt;
                     if (evt is MessageDelta { Content: ToolCallEnd } && StopAfterFirstToolCall) yield break;
@@ -134,17 +119,14 @@ public sealed class ToolCallDetectionLayer(bool stopAfterFirstToolCall = false, 
 
     private static ToolMatch? FindToolCall(string text, int startIndex, HashSet<string> toolNames)
     {
-        // 1. Tag wrapper (<tool_call>...</tool_call>)
         var tag = TagPattern.Match(text, startIndex);
         if (tag.Success && ExtractTag(tag.Groups["content"].Value, toolNames) is { } tc1)
             return new(tc1, tag.Index, tag.Length);
 
-        // 2. Markdown codeblock (```json { ... } ```)
         var md = MarkdownPattern.Match(text, startIndex);
         if (md.Success && ExtractJson(md.Groups["json"].Value, toolNames) is { } tc2)
             return new(tc2, md.Index, md.Length);
 
-        // 3. Raw JSON ({ "name": "...", "arguments": { ... } })
         return ExtractRawJson(text, startIndex, toolNames);
     }
 
