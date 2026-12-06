@@ -71,7 +71,10 @@ public static class JsonSchemaExtensions
                 propSchema[JsonSchemaConstants.DefaultKey] = JsonSerializer.SerializeToNode(dv.Value!);
 
             props[prop.Name] = propSchema;
-            if (!prop.IsOptional()) required.Add(prop.Name);
+            bool isOptional = Nullable.GetUnderlyingType(prop.PropertyType) != null
+                || prop.GetCustomAttribute<DefaultValueAttribute>() != null
+                || new NullabilityInfoContext().Create(prop).WriteState == NullabilityState.Nullable;
+            if (!isOptional) required.Add(prop.Name);
         }
 
         return new JsonSchemaBuilder()
@@ -82,14 +85,17 @@ public static class JsonSchemaExtensions
             .BuildObject();
     }
 
-    private static bool IsOptional(this PropertyInfo prop)
-        => Nullable.GetUnderlyingType(prop.PropertyType) != null
-        || prop.GetCustomAttribute<DefaultValueAttribute>() != null
-        || IsNullableReference(prop);
-
-    private static bool IsNullableReference(PropertyInfo prop)
+    public static JsonSchema BuildParametersSchema(this MethodInfo method)
     {
-        return new NullabilityInfoContext().Create(prop).WriteState == NullabilityState.Nullable;
+        var builder = new JsonSchemaBuilder().Type<object>().AdditionalProperties(false);
+        builder.Properties(new JsonObject());
+        foreach (var p in method.GetParameters())
+        {
+            if (p.ParameterType == typeof(CancellationToken)) continue;
+            var desc = p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name!;
+            builder.AddProperty(p.Name!, new JsonSchemaBuilder(p.ParameterType.GetSchemaForType()).Description(desc).Build(), required: !p.IsOptional);
+        }
+        return builder.Build();
     }
 
     public static bool IsSimpleType(this Type type) =>

@@ -1,5 +1,5 @@
-using AgentCore.LLM.Chat;
 using System.Text;
+using AgentCore.LLM.Chat;
 
 namespace AgentCore.Context.Primitives;
 
@@ -12,8 +12,7 @@ public interface IAssembler
 
 public sealed class Assembler : IAssembler
 {
-    private readonly SortedDictionary<int, (IContentStart Start, StringBuilder Buffer)> _blocks = [];
-    private readonly SortedDictionary<int, (ToolResultStart Start, List<IToolResultContent> Contents, StringBuilder TextBuffer)> _toolResultBlocks = [];
+    private readonly SortedDictionary<int, (IContentStart Start, StringBuilder Text, List<IToolResultContent> Items)> _blocks = [];
     private readonly List<IContent> _contents = [];
     private readonly List<IMetadata> _metadata = [];
     private Role _role = Role.Assistant;
@@ -32,48 +31,39 @@ public sealed class Assembler : IAssembler
 
         switch (delta.Content)
         {
-            case ToolResultStart trs:
-                _toolResultBlocks[trs.Index] = (trs, [], new StringBuilder());
-                return null;
-
-            case ToolResultDelta trd when _toolResultBlocks.TryGetValue(trd.Index, out var tr):
-                if (trd.Content is IToolResultContent c)
-                {
-                    if (tr.TextBuffer.Length > 0)
-                    {
-                        tr.Contents.Add(new Text(tr.TextBuffer.ToString()));
-                        tr.TextBuffer.Clear();
-                    }
-                    tr.Contents.Add(c);
-                }
-                else if (trd.Content is TextDelta td) tr.TextBuffer.Append(td.Text);
-                return null;
-
-            case ToolResultEnd tre:
-                return CompleteToolResultBlock(tre.Index, tre.IsError);
-
             case IContent content:
                 _contents.Add(content);
                 return content;
 
-            case IContentStart s:
-                _blocks[s.Index] = (s, new StringBuilder());
+            case IContentStart start:
+                _blocks[start.Index] = (start, new StringBuilder(), []);
                 return null;
 
-            case TextDelta d when _blocks.TryGetValue(d.Index, out var b):
-                b.Buffer.Append(d.Text);
+            case IContentEnd end when _blocks.Remove(end.Index, out var finished):
+                var completed = finished.Start.BuildContent(finished.Text, finished.Items, end is ToolResultEnd { IsError: true });
+                _contents.Add(completed);
+                return completed;
+
+            case ToolResultDelta { Content: IToolResultContent trc } evt when _blocks.TryGetValue(evt.Index, out var tr):
+                if (tr.Text.Length > 0) { tr.Items.Add(new Text(tr.Text.ToString())); tr.Text.Clear(); }
+                tr.Items.Add(trc);
                 return null;
 
-            case ReasoningDelta d when _blocks.TryGetValue(d.Index, out var b):
-                b.Buffer.Append(d.Thought);
+            case ToolResultDelta { Content: TextDelta td } evt when _blocks.TryGetValue(evt.Index, out var trt):
+                trt.Text.Append(td.Text);
                 return null;
 
-            case ToolCallDelta d when _blocks.TryGetValue(d.Index, out var b):
-                b.Buffer.Append(d.Arguments);
+            case TextDelta td when _blocks.TryGetValue(td.Index, out var tb):
+                tb.Text.Append(td.Text);
                 return null;
 
-            case IContentEnd end:
-                return CompleteBlock(end.Index);
+            case ReasoningDelta rd when _blocks.TryGetValue(rd.Index, out var rb):
+                rb.Text.Append(rd.Thought);
+                return null;
+
+            case ToolCallDelta tcd when _blocks.TryGetValue(tcd.Index, out var tcb):
+                tcb.Text.Append(tcd.Arguments);
+                return null;
 
             default:
                 return null;
@@ -85,65 +75,45 @@ public sealed class Assembler : IAssembler
         if (end != null)
         {
             if (end.Id != null) _id ??= end.Id;
-            CompleteAllBlocks();
+            foreach (var key in _blocks.Keys.ToList())
+                if (_blocks.Remove(key, out var block))
+                    _contents.Add(block.Start.BuildContent(block.Text, block.Items, isError: true));
             return new Message(_role, _contents, _id, _metadata);
         }
 
-        var snapshotContents = new List<IContent>(_contents);
-        foreach (var b in _blocks.Values)
-        {
-            if (b.Buffer.Length > 0)
-                snapshotContents.Add(CreateContent(b.Start, b.Buffer.ToString()));
-        }
-        foreach (var tr in _toolResultBlocks.Values)
-        {
-            var contents = new List<IToolResultContent>(tr.Contents);
-            if (tr.TextBuffer.Length > 0) contents.Add(new Text(tr.TextBuffer.ToString()));
-            if (contents.Count > 0) snapshotContents.Add(new ToolResult(tr.Start.ToolCallId, contents, isError: true));
-        }
-        return new Message(_role, snapshotContents, _id, _metadata);
+        var snapshot = new List<IContent>(_contents);
+        foreach (var block in _blocks.Values)
+            if (block.Text.Length > 0 || block.Items.Count > 0)
+                snapshot.Add(block.Start.BuildContent(block.Text, block.Items, isError: true));
+        return new Message(_role, snapshot, _id, _metadata);
     }
-
-    private void CompleteAllBlocks()
-    {
-        foreach (var index in _blocks.Keys.ToList())
-        {
-            CompleteBlock(index);
-        }
-        foreach (var index in _toolResultBlocks.Keys.ToList())
-        {
-            CompleteToolResultBlock(index, isError: true);
-        }
-    }
-
-    private IContent? CompleteToolResultBlock(int index, bool isError = false)
-    {
-        if (!_toolResultBlocks.Remove(index, out var tr)) return null;
-        if (tr.TextBuffer.Length > 0) tr.Contents.Add(new Text(tr.TextBuffer.ToString()));
-        var res = new ToolResult(tr.Start.ToolCallId, tr.Contents, isError);
-        _contents.Add(res);
-        return res;
-    }
-
-    private IContent? CompleteBlock(int index)
-    {
-        if (!_blocks.Remove(index, out var b)) return null;
-        var content = CreateContent(b.Start, b.Buffer.ToString());
-        _contents.Add(content);
-        return content;
-    }
-
-    private static IContent CreateContent(IContentStart start, string text) => start switch
-    {
-        TextStart => new Text(text),
-        ReasoningStart => new Reasoning(text),
-        ToolCallStart tc => new ToolCall(tc.Id, tc.Name, text),
-        _ => new Text(text)
-    };
 }
 
 public static class AssemblerExtensions
 {
+    public static IContent BuildContent(
+        this IContentStart start,
+        StringBuilder buffer,
+        List<IToolResultContent> toolItems,
+        bool isError)
+    {
+        if (start is ToolResultStart trs)
+        {
+            var items = new List<IToolResultContent>(toolItems);
+            if (buffer.Length > 0) items.Add(new Text(buffer.ToString()));
+            return new ToolResult(trs.ToolCallId, items, isError);
+        }
+
+        var text = buffer.ToString();
+        return start switch
+        {
+            TextStart => new Text(text),
+            ReasoningStart => new Reasoning(text),
+            ToolCallStart tc => new ToolCall(tc.Id, tc.Name, text),
+            _ => new Text(text)
+        };
+    }
+
     public static async Task<IReadOnlyList<Message>> ToMessagesAsync(
         this IAsyncEnumerable<IMessageEvent> stream,
         IAssembler? assembler = null,
@@ -168,4 +138,3 @@ public static class AssemblerExtensions
         return messages;
     }
 }
-

@@ -1,10 +1,6 @@
-using System;
-using System.IO;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using AgentCore;
 using AgentCore.Context;
 using AgentCore.Context.Primitives;
@@ -46,8 +42,17 @@ internal sealed class App : IAgentHostRpc
     public static async Task Main(string[] args)
     {
         Console.InputEncoding = Console.OutputEncoding = Encoding.UTF8;
-        string root = FindRoot();
-        var app = new App(root, LoadConfig(root));
+        string root = Directory.GetCurrentDirectory();
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "AgentCore.sln")) || Directory.Exists(Path.Combine(dir.FullName, ".git")))
+            { root = dir.FullName; break; }
+
+        var config = new Config();
+        foreach (var p in new[] { Path.Combine(root, "config.json"), Path.Combine(root, "AgentCore.Host", "config.json"), Path.Combine(AppContext.BaseDirectory, "config.json") })
+            if (File.Exists(p))
+                try { config = JsonSerializer.Deserialize<Config>(File.ReadAllText(p), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); break; } catch { }
+
+        var app = new App(root, config);
 
         string? pipeName = null;
         for (int i = 0; i < args.Length; i++)
@@ -56,7 +61,6 @@ internal sealed class App : IAgentHostRpc
 
         Stream? pipeClient = null;
         JsonRpc jsonRpc;
-
         if (!string.IsNullOrEmpty(pipeName))
         {
             var clientPipe = new NamedPipeClientStream(".", pipeName!, PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -69,9 +73,7 @@ internal sealed class App : IAgentHostRpc
         }
 
         jsonRpc.AddLocalRpcTarget(app);
-        var clientProxy = jsonRpc.Attach<IAgentClientRpc>();
-        app.Initialize(clientProxy);
-
+        app.Initialize(jsonRpc.Attach<IAgentClientRpc>());
         jsonRpc.StartListening();
         await jsonRpc.Completion;
         if (pipeClient != null) await pipeClient.DisposeAsync();
@@ -153,22 +155,5 @@ internal sealed class App : IAgentHostRpc
         }
         catch (OperationCanceledException) { await _client.OnAgentEventAsync(JsonSerializer.Serialize(new { type = "cancelled" })); }
         catch (Exception ex) { await _client.OnAgentEventAsync(JsonSerializer.Serialize(new { type = "error", text = ex.Message })); }
-    }
-
-    private static Config LoadConfig(string root)
-    {
-        string[] paths = [Path.Combine(root, "config.json"), Path.Combine(root, "AgentCore.Host", "config.json"), Path.Combine(AppContext.BaseDirectory, "config.json")];
-        foreach (var p in paths)
-            if (File.Exists(p))
-                try { return JsonSerializer.Deserialize<Config>(File.ReadAllText(p), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new(); } catch { }
-        return new Config();
-    }
-
-    private static string FindRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "AgentCore.sln")) || Directory.Exists(Path.Combine(dir.FullName, ".git")))
-                return dir.FullName;
-        return Directory.GetCurrentDirectory();
     }
 }

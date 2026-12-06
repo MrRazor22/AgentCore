@@ -33,3 +33,9 @@ public sealed class Tokenizer(
         _ => 0
     };
 }
+
+public static class TokenizerExtensions
+{
+    public static int EstimateMessage(this ITokenizer tokenizer, Message message) =>
+        (int)((1 + message.Contents.Sum(tokenizer.Estimate)) * 1.15);
+}

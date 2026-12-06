@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 
@@ -33,40 +28,41 @@ public sealed class Summarizer(
         if (messages.Count == 0) return messages;
 
         var request = _normalizer.Normalize([.. messages, new Message(Role.User, [new Text(_prompt)])]);
-
         var summaryMsgs = await _llm.GenerateAsync(request, ct: ct).ToMessagesAsync(ct: ct).ConfigureAwait(false);
         var summaryText = summaryMsgs.FirstOrDefault()?.Contents.OfType<Text>().FirstOrDefault()?.Value?.Trim() ?? string.Empty;
 
-        return BuildCompactedHistory(messages, summaryText);
+        return messages.WithSummary(summaryText);
     }
+}
 
-    private static IReadOnlyList<Message> BuildCompactedHistory(IReadOnlyList<Message> original, string summary)
+public static class CompactionHistoryExtensions
+{
+    public static IReadOnlyList<Message> WithSummary(this IReadOnlyList<Message> original, string summary)
     {
         var result = new List<Message>();
         var systemMessage = original.FirstOrDefault(m => m.Role == Role.System);
         if (systemMessage != null) result.Add(systemMessage);
 
         result.Add(new Message(
-            Role.User, 
+            Role.User,
             [new Text($"Context compacted due to overflow. Summary of previous interactions:\n{summary}")],
             metadata: [new Summary(original.Count, original.LastOrDefault()?.Id)]));
 
-        foreach (var msg in GetTrailingTurn(original))
+        foreach (var msg in original.Skip(original.Count > 0 && original[^1].Role == Role.Tool ? Enumerable.Range(0, original.Count).Reverse().TakeWhile(i => original[i].Role == Role.Tool).LastOrDefault() : Math.Max(0, original.Count - 1)))
             if (msg.Role != Role.System)
                 result.Add(msg);
 
         return result;
     }
 
-    private static IReadOnlyList<Message> GetTrailingTurn(IReadOnlyList<Message> original)
+    public static IReadOnlyList<Message> SinceLastSummary(this IReadOnlyList<Message> history)
     {
-        if (original.Count == 0) return [];
-        int i = original.Count - 1;
-        if (original[i].Role == Role.Tool)
-        {
-            while (i > 0 && original[i].Role == Role.Tool) i--;
-            return original.Skip(i).ToList();
-        }
-        return [original[^1]];
+        for (int i = history.Count - 1; i >= 0; i--)
+            if (history[i].Get<Summary>() != null)
+            {
+                var sys = history.FirstOrDefault(m => m.Role == Role.System);
+                return sys != null ? [sys, .. history.Skip(i)] : [.. history.Skip(i)];
+            }
+        return history;
     }
 }

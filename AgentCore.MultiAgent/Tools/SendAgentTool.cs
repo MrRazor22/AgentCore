@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
 
 namespace AgentCore.MultiAgent.Tools;
 
@@ -18,11 +17,20 @@ public sealed class SendAgentTool(IAgentTeam team, string sender)
         .AddProperty("notify_interval_seconds", new JsonSchemaBuilder().Type<int>().Description("Optional interval in seconds to receive progress status updates while the agent executes.").Build(), required: false)
         .Build();
 
-    public Tool ToTool() => new(
-        "send_agent",
-        FormatDescription(),
-        Schema,
-        InvokeStreamingAsync);
+    public Tool ToTool()
+    {
+        var allowed = team.Members.TryGetValue(sender, out var senderMember) ? senderMember.Collaborators : null;
+        var available = team.Members
+            .Where(kv => !string.Equals(kv.Key, sender, StringComparison.OrdinalIgnoreCase))
+            .Where(kv => allowed == null || allowed.Contains(kv.Key))
+            .ToArray();
+
+        var description = available.Length == 0
+            ? "Send a task or question to another agent. (No other agents currently available.)"
+            : string.Join("\n", ["Send a task or question to another agent.\nAvailable agents:", .. available.Select(kv => $"- {kv.Key}: {(string.IsNullOrWhiteSpace(kv.Value.Description) ? "Collaborator" : kv.Value.Description)}")]);
+
+        return new("send_agent", description, Schema, InvokeStreamingAsync);
+    }
 
     public static implicit operator Tool(SendAgentTool tool) => tool.ToTool();
 
@@ -38,27 +46,5 @@ public sealed class SendAgentTool(IAgentTeam team, string sender)
 
         await team.SendAsync(new TeamMessage(sender, recipient, [new Text(task)], interval), ct).ConfigureAwait(false);
         yield return new Text($"Message delivered to {recipient}.");
-    }
-
-    private string FormatDescription()
-    {
-        team.Members.TryGetValue(sender, out var senderMember);
-        var allowed = senderMember?.Collaborators;
-
-        var available = team.Members
-            .Where(kv => !string.Equals(kv.Key, sender, StringComparison.OrdinalIgnoreCase))
-            .Where(kv => allowed == null || allowed.Contains(kv.Key))
-            .ToArray();
-
-        if (available.Length == 0)
-            return "Send a task or question to another agent. (No other agents currently available.)";
-
-        var sb = new StringBuilder("Send a task or question to another agent.\nAvailable agents:\n");
-        foreach (var (name, entry) in available)
-        {
-            var desc = !string.IsNullOrWhiteSpace(entry.Description) ? entry.Description : "Collaborator";
-            sb.Append($"- {name}: {desc}\n");
-        }
-        return sb.ToString().TrimEnd();
     }
 }

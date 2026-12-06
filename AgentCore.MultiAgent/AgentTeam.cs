@@ -48,7 +48,13 @@ public sealed class AgentTeam(ITeamMessageBus? bus = null) : IAgentTeam
             using var timer = msg.NotifyInterval is { TotalMilliseconds: > 0 } interval && _members.ContainsKey(msg.Sender)
                 ? new PeriodicTimer(interval) : null;
 
-            var progressTask = timer != null ? RunProgressTimerAsync(member, msg.Sender, timer, cts.Token) : null;
+            var progressTask = timer != null
+                ? Task.Run(async () =>
+                {
+                    while (!cts.IsCancellationRequested && await timer.WaitForNextTickAsync(cts.Token).ConfigureAwait(false))
+                        try { await SendAsync(new TeamMessage(member.Name, msg.Sender, [new Text($"[Progress: Agent '{member.Name}' is {member.Status}.]")]), cts.Token).ConfigureAwait(false); } catch { }
+                }, cts.Token)
+                : null;
             try
             {
                 await foreach (var evt in member.ExecuteAsync(msg.Contents, cts.Token).ConfigureAwait(false))
@@ -69,11 +75,5 @@ public sealed class AgentTeam(ITeamMessageBus? bus = null) : IAgentTeam
                 if (progressTask != null) try { await progressTask.ConfigureAwait(false); } catch { }
             }
         }
-    }
-
-    private async Task RunProgressTimerAsync(ITeamMember member, string recipient, PeriodicTimer timer, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-            try { await SendAsync(new TeamMessage(member.Name, recipient, [new Text($"[Progress: Agent '{member.Name}' is {member.Status}.]")]), ct).ConfigureAwait(false); } catch { }
     }
 }

@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using AgentCore.LLM;
 using AgentCore.LLM.Chat;
 using AgentCore.LLM.Schema;
-using AgentCore.Tool;
 
 namespace AgentCore.Layers.LLM;
 
@@ -17,6 +16,7 @@ public sealed class RetryLayer : LLMLayer
     private bool _useJitter;
     private Func<Exception, int, bool>? _shouldRetry;
     private Action<Exception, int, TimeSpan>? _onRetry;
+    private Func<int, TimeSpan>? _backoff;
 
     public RetryLayer(
         ILLM inner,
@@ -26,9 +26,10 @@ public sealed class RetryLayer : LLMLayer
         double backoffMultiplier = 2.0,
         bool useJitter = true,
         Func<Exception, int, bool>? shouldRetry = null,
-        Action<Exception, int, TimeSpan>? onRetry = null) : base(inner)
+        Action<Exception, int, TimeSpan>? onRetry = null,
+        Func<int, TimeSpan>? backoff = null) : base(inner)
     {
-        Configure(maxRetries, initialDelay, maxDelay, backoffMultiplier, useJitter, shouldRetry, onRetry);
+        Configure(maxRetries, initialDelay, maxDelay, backoffMultiplier, useJitter, shouldRetry, onRetry, backoff);
     }
 
     public void Configure(
@@ -38,7 +39,8 @@ public sealed class RetryLayer : LLMLayer
         double backoffMultiplier = 2.0,
         bool useJitter = true,
         Func<Exception, int, bool>? shouldRetry = null,
-        Action<Exception, int, TimeSpan>? onRetry = null)
+        Action<Exception, int, TimeSpan>? onRetry = null,
+        Func<int, TimeSpan>? backoff = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
         ArgumentOutOfRangeException.ThrowIfLessThan(backoffMultiplier, 1.0);
@@ -48,14 +50,15 @@ public sealed class RetryLayer : LLMLayer
         _maxRetries = maxRetries;
         _initialDelay = initialDelay ?? TimeSpan.FromSeconds(1);
         _maxDelay = maxDelay ?? TimeSpan.FromSeconds(30);
-        if (_initialDelay < TimeSpan.Zero || _maxDelay < TimeSpan.Zero) throw new ArgumentOutOfRangeException();
+        if (_initialDelay < TimeSpan.Zero || _maxDelay < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException();
 
         _backoffMultiplier = backoffMultiplier;
         _useJitter = useJitter;
         _shouldRetry = shouldRetry;
         _onRetry = onRetry;
+        _backoff = backoff;
     }
-
 
     public override async IAsyncEnumerable<IMessageEvent> GenerateAsync(
         IReadOnlyList<Message> messages,
@@ -68,82 +71,49 @@ public sealed class RetryLayer : LLMLayer
         {
             var yielded = false;
             IAsyncEnumerator<IMessageEvent>? enumerator = null;
-
             try
             {
-                enumerator = Inner.GenerateAsync(messages, tools, responseSchema, ct)
-                                  .GetAsyncEnumerator(ct);
-
+                enumerator = Inner.GenerateAsync(messages, tools, responseSchema, ct).GetAsyncEnumerator(ct);
                 while (true)
                 {
                     bool hasNext;
                     IMessageEvent? item = null;
-
                     try
                     {
                         hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
-                        if (hasNext)
-                        {
-                            item = enumerator.Current;
-                        }
+                        if (hasNext) item = enumerator.Current;
                     }
-                    catch (Exception ex) when (
-                        !yielded &&
-                        attempt <= _maxRetries &&
-                        (_shouldRetry?.Invoke(ex, attempt) ?? IsTransient(ex)))
+                    catch (Exception ex) when (!yielded && attempt <= _maxRetries && (_shouldRetry?.Invoke(ex, attempt) ?? IsTransient(ex)))
                     {
-                        var delay = GetDelay(attempt);
+                        var delay = _backoff?.Invoke(attempt) ?? TimeSpan.FromMilliseconds(
+                            Math.Min(_initialDelay.TotalMilliseconds * Math.Pow(_backoffMultiplier, attempt - 1), _maxDelay.TotalMilliseconds)
+                            * (_useJitter ? 0.5 + Random.Shared.NextDouble() * 0.5 : 1.0));
                         _onRetry?.Invoke(ex, attempt, delay);
                         await Task.Delay(delay, ct).ConfigureAwait(false);
                         attempt++;
                         break;
                     }
 
-                    if (!hasNext)
-                    {
-                        yield break;
-                    }
-
+                    if (!hasNext) yield break;
                     yielded = true;
                     yield return item!;
                 }
             }
             finally
             {
-                if (enumerator != null)
-                {
-                    await enumerator.DisposeAsync().ConfigureAwait(false);
-                }
+                if (enumerator != null) await enumerator.DisposeAsync().ConfigureAwait(false);
             }
         }
     }
 
     public static bool IsTransient(Exception exception)
     {
-        if (exception is TimeoutException or IOException)
-            return true;
-
+        if (exception is TimeoutException or IOException) return true;
         if (exception is HttpRequestException http)
         {
             var status = (int?)http.StatusCode;
             return status is null or 408 or 429 or >= 500;
         }
-
         return false;
-    }
-
-    private TimeSpan GetDelay(int attempt)
-    {
-        var exponential = _initialDelay.TotalMilliseconds *
-                          Math.Pow(_backoffMultiplier, attempt - 1);
-
-        var delay = Math.Min(exponential, _maxDelay.TotalMilliseconds);
-
-        if (_useJitter)
-        {
-            delay *= 0.5 + Random.Shared.NextDouble() * 0.5;
-        }
-
-        return TimeSpan.FromMilliseconds(delay);
     }
 }

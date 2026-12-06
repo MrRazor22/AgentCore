@@ -99,7 +99,7 @@ public sealed class ChatPersistenceLayer(
 
             if (await _store.LoadAsync(ct).ConfigureAwait(false) is { Count: > 0 } history)
             {
-                foreach (var m in ExtractWorkingContext(history))
+                foreach (var m in history.SinceLastSummary())
                     await Inner.WriteAsync(m, ct).ConfigureAwait(false);
             }
             _restored = true;
@@ -108,16 +108,5 @@ public sealed class ChatPersistenceLayer(
         {
             _gate.Release();
         }
-    }
-
-    private static IReadOnlyList<Message> ExtractWorkingContext(IReadOnlyList<Message> history)
-    {
-        for (int i = history.Count - 1; i >= 0; i--)
-            if (history[i].Get<Summary>() != null)
-            {
-                var sys = history.FirstOrDefault(m => m.Role == Role.System);
-                return sys != null ? [sys, .. history.Skip(i)] : [.. history.Skip(i)];
-            }
-        return history;
     }
 }

@@ -1,11 +1,9 @@
-using AgentCore.LLM;
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using AgentCore.LLM.Chat;
-using AgentCore.LLM.Schema;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Runtime.CompilerServices;
-using System.Text.Json.Nodes;
-using System.Threading.Channels;
 
 namespace AgentCore.Tool;
 
@@ -17,7 +15,7 @@ public interface IToolbox
 
 public sealed class Toolbox : IToolbox
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Tool> _tools;
+    private readonly ConcurrentDictionary<string, Tool> _tools;
 
     public IReadOnlyList<Tool> Tools => _tools.Values.ToArray();
     public ValueTask<IReadOnlyList<Tool>> GetToolsAsync(CancellationToken ct = default) => new(_tools.Values.ToArray());
@@ -37,19 +35,16 @@ public sealed class Toolbox : IToolbox
         ParallelExecution = parallel;
         MaxConcurrency = maxConcurrency;
         Timeout = timeout;
-        _tools = new System.Collections.Concurrent.ConcurrentDictionary<string, Tool>(StringComparer.OrdinalIgnoreCase);
+        _tools = new ConcurrentDictionary<string, Tool>(StringComparer.OrdinalIgnoreCase);
         if (tools != null)
-        {
             foreach (var t in tools)
                 _tools[t.Name] = t;
-        }
     }
 
     public void Add(IEnumerable<Tool> tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        foreach (var t in tools)
-            _tools[t.Name] = t;
+        foreach (var t in tools) _tools[t.Name] = t;
     }
 
     public async IAsyncEnumerable<IMessageEvent> ExecuteAsync(
@@ -68,67 +63,55 @@ public sealed class Toolbox : IToolbox
             CancellationToken = ct
         };
 
-        _ = Parallel.ForEachAsync(calls.Select((call, index) => (call, index)), options, (item, token) => new ValueTask(ExecuteCallAsync(item.call, item.index, messageId, channel.Writer, token)))
-            .ContinueWith(t => channel.Writer.TryComplete(t.Exception?.InnerException));
+        _ = Parallel.ForEachAsync(calls.Select((call, index) => (call, index)), options, async (item, token) =>
+        {
+            var (call, index) = item;
+            var (args, parseError) = call.ParseArguments();
+            Tool? tool = null;
+            var error = parseError
+                ?? (string.IsNullOrWhiteSpace(call.Name) ? "Tool name cannot be empty." : null)
+                ?? (!_tools.TryGetValue(call.Name, out tool) ? $"Tool '{call.Name}' not registered." : null)
+                ?? (tool!.Parameters.Validate(args!) is { Count: > 0 } errs ? string.Join("; ", errs) : null)
+                ?? (tool.Invoker == null ? $"Tool '{call.Name}' has no invoker." : null);
+
+            if (error != null)
+            {
+                Logger.LogWarning("Tool '{Tool}' error: {Error}", call.Name, error);
+                await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [new Text($"Error calling tool '{call.Name}': {error}")], isError: true)), token).ConfigureAwait(false);
+                return;
+            }
+
+            using var cts = Timeout > TimeSpan.Zero ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            cts?.CancelAfter(Timeout!.Value);
+
+            bool isError = false;
+            await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultStart(index, call.Id)), token).ConfigureAwait(false);
+            try
+            {
+                await foreach (var evt in tool!.Invoker!(args!, cts?.Token ?? token).ConfigureAwait(false))
+                    if (evt is IToolResultContentEvent e)
+                        await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, e)), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cts?.IsCancellationRequested == true && !token.IsCancellationRequested)
+            {
+                isError = true;
+                var msg = $"Tool execution timed out after {Timeout!.Value.TotalSeconds}s.";
+                Logger.LogWarning("Tool '{Tool}' error: {Error}", call.Name, msg);
+                await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, new Text($"Error calling tool '{call.Name}': {msg}"))), token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                isError = true;
+                var msg = ex.GetBaseException().Message;
+                Logger.LogError(ex, "Tool '{Tool}' failed: {Error}", call.Name, msg);
+                await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, new Text($"Error calling tool '{call.Name}': {msg}"))), token).ConfigureAwait(false);
+            }
+            await channel.Writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultEnd(index, IsError: isError)), token).ConfigureAwait(false);
+        }).ContinueWith(t => channel.Writer.TryComplete(t.Exception?.InnerException));
 
         await foreach (var evt in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             yield return evt;
 
         yield return new MessageEnd(Id: messageId);
-    }
-
-    private async Task ExecuteCallAsync(ToolCall call, int index, string messageId, ChannelWriter<IMessageEvent> writer, CancellationToken ct)
-    {
-        var (args, parseError) = call.ParseArguments();
-        if (parseError != null || string.IsNullOrWhiteSpace(call.Name) || !_tools.TryGetValue(call.Name, out var tool))
-        {
-            var err = parseError ?? (string.IsNullOrWhiteSpace(call.Name) ? "Tool name cannot be empty." : $"Tool '{call.Name}' not registered.");
-            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [Fail(call.Name, err)], isError: true)), ct).ConfigureAwait(false);
-            return;
-        }
-
-        if (tool.Parameters.Validate(args!) is { Count: > 0 } errors)
-        {
-            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [Fail(call.Name, string.Join("; ", errors))], isError: true)), ct).ConfigureAwait(false);
-            return;
-        }
-
-        if (tool.Invoker == null)
-        {
-            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResult(call.Id, [Fail(call.Name, $"Tool '{call.Name}' has no invoker.")], isError: true)), ct).ConfigureAwait(false);
-            return;
-        }
-
-        using var cts = Timeout > TimeSpan.Zero ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-        cts?.CancelAfter(Timeout!.Value);
-
-        bool isError = false;
-        await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultStart(index, call.Id)), ct).ConfigureAwait(false);
-        try
-        {
-            await foreach (var evt in tool.Invoker(args!, cts?.Token ?? ct).ConfigureAwait(false))
-            {
-                if (evt is IToolResultContentEvent e)
-                    await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, e)), ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (cts?.IsCancellationRequested == true && !ct.IsCancellationRequested)
-        {
-            isError = true;
-            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, Fail(call.Name, $"Tool execution timed out after {Timeout!.Value.TotalSeconds}s."))), ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            isError = true;
-            Logger.LogError(ex, "Tool '{Tool}' failed: {Error}", call.Name, ex.GetBaseException().Message);
-            await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultDelta(index, Fail(call.Name, ex.GetBaseException().Message))), ct).ConfigureAwait(false);
-        }
-        await writer.WriteAsync(new MessageDelta(messageId, Content: new ToolResultEnd(index, IsError: isError)), ct).ConfigureAwait(false);
-    }
-
-    private Text Fail(string name, string message)
-    {
-        Logger.LogWarning("Tool '{Tool}' error: {Error}", name, message);
-        return new Text($"Error calling tool '{name}': {message}");
     }
 }

@@ -22,7 +22,7 @@ public sealed class ChatContext(
     private readonly IAssembler _assembler = assembler ?? new Assembler();
     private readonly object _sync = new();
     private readonly SemaphoreSlim _compactionGate = new(1, 1);
-    private int _tokens = messages != null ? messages.Sum(m => (int)((1 + m.Contents.Sum((counter ?? new Tokenizer()).Estimate)) * 1.15)) : 0;
+    private int _tokens = messages != null ? messages.Sum((counter ?? new Tokenizer()).EstimateMessage) : 0;
 
     public int ContextWindow { get; set; } = contextWindow;
     public int? ReserveTokens { get; set; } = reserveTokens;
@@ -103,7 +103,7 @@ public sealed class ChatContext(
                     {
                         var tail = _chat.Count > snapshot.Count ? _chat.GetRange(snapshot.Count, _chat.Count - snapshot.Count) : ImmutableList<Message>.Empty;
                         _chat = [.. compacted, .. tail];
-                        _tokens = _chat.Sum(Estimate);
+                        _tokens = _chat.Sum(Counter.EstimateMessage);
                         snapshot = _chat;
                     }
                 }
@@ -119,10 +119,8 @@ public sealed class ChatContext(
         lock (_sync)
         {
             _chat = _chat.Add(truncated);
-            _tokens += tokens ?? Estimate(truncated);
+            _tokens += tokens ?? Counter.EstimateMessage(truncated);
         }
         return truncated;
     }
-
-    private int Estimate(Message m) => (int)((1 + m.Contents.Sum(Counter.Estimate)) * 1.15);
 }

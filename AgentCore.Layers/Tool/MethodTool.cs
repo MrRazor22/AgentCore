@@ -52,13 +52,21 @@ public sealed class MethodTool
 
         _invoker = MethodInvoker.Create(method);
         _target = target;
-        _extractors = method.GetParameters().Select(CreateExtractor).ToArray();
+        _extractors = method.GetParameters().Select<ParameterInfo, Func<JsonObject, CancellationToken, object?>>(p =>
+        {
+            var paramName = p.Name!;
+            var type = p.ParameterType;
+            if (type == typeof(CancellationToken)) return (_, ct) => ct;
+            return (obj, _) => obj.TryGetPropertyValue(paramName, out var node) && node != null
+                ? JsonSerializer.Deserialize(node, type, JsonOptions)
+                : (p.HasDefaultValue ? p.DefaultValue : (type.IsValueType ? Activator.CreateInstance(type) : null));
+        }).ToArray();
 
         var metadata = method.GetCustomAttributes().OfType<IMetadata>().Concat(extraMetadata ?? []).ToList();
         var toolAttr = method.GetCustomAttribute<ToolAttribute>();
         Name = !string.IsNullOrWhiteSpace(name) ? name : toolAttr?.Name ?? method.Name;
         Description = description ?? toolAttr?.Description ?? method.GetCustomAttribute<DescriptionAttribute>()?.Description ?? Name;
-        Parameters = schema ?? BuildSchema(method);
+        Parameters = schema ?? method.BuildParametersSchema();
         Metadata = metadata.Count > 0 ? metadata : null;
 
         if (typeof(Task).IsAssignableFrom(method.ReturnType) && method.ReturnType.IsGenericType)
@@ -96,40 +104,15 @@ public sealed class MethodTool
             result = _taskResultGetter != null ? _taskResultGetter(task) : null;
         }
 
-        var contents = ToContentList(result);
-        for (int i = 0; i < contents.Count; i++) yield return contents[i];
-    }
-
-    private static Func<JsonObject, CancellationToken, object?> CreateExtractor(ParameterInfo p)
-    {
-        var name = p.Name!;
-        var type = p.ParameterType;
-        if (type == typeof(CancellationToken)) return (_, ct) => ct;
-        return (obj, _) => obj.TryGetPropertyValue(name, out var node) && node != null
-            ? JsonSerializer.Deserialize(node, type, JsonOptions)
-            : (p.HasDefaultValue ? p.DefaultValue : (type.IsValueType ? Activator.CreateInstance(type) : null));
-    }
-
-    private static IReadOnlyList<IContent> ToContentList(object? raw) => raw switch
-    {
-        null => [new Text(string.Empty)],
-        IContent c => [c],
-        IReadOnlyList<IContent> list => list,
-        IEnumerable<IContent> enumContents => enumContents.ToList(),
-        string s => [new Text(s)],
-        _ => [new Text(JsonSerializer.Serialize(raw))]
-    };
-
-    private static JsonSchema BuildSchema(MethodInfo method)
-    {
-        var builder = new JsonSchemaBuilder().Type<object>().AdditionalProperties(false);
-        builder.Properties(new JsonObject());
-        foreach (var p in method.GetParameters())
+        IReadOnlyList<IContent> contents = result switch
         {
-            if (p.ParameterType == typeof(CancellationToken)) continue;
-            var desc = p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name!;
-            builder.AddProperty(p.Name!, new JsonSchemaBuilder(p.ParameterType.GetSchemaForType()).Description(desc).Build(), required: !p.IsOptional);
-        }
-        return builder.Build();
+            null => [new Text(string.Empty)],
+            IContent c => [c],
+            IReadOnlyList<IContent> list => list,
+            IEnumerable<IContent> enumContents => enumContents.ToList(),
+            string s => [new Text(s)],
+            _ => [new Text(JsonSerializer.Serialize(result))]
+        };
+        for (int i = 0; i < contents.Count; i++) yield return contents[i];
     }
 }
