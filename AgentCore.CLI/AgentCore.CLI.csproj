@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>AgentCore.CLI</AssemblyName>
+    <RootNamespace>AgentCore.CLI</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgentCore\AgentCore.csproj" />
+    <ProjectReference Include="..\AgentCore.Layers\AgentCore.Layers.csproj" />
+    <ProjectReference Include="..\AgentCore.LLM.Tornado\AgentCore.LLM.Tornado.csproj" />
+    <ProjectReference Include="..\AgentCore.Plugins\AgentCore.Plugins.csproj" />
+  </ItemGroup>
+
+</Project>
