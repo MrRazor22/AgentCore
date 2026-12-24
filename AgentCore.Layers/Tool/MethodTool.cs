@@ -58,7 +58,7 @@ public sealed class MethodTool
             var type = p.ParameterType;
             if (type == typeof(CancellationToken)) return (_, ct) => ct;
             return (obj, _) => obj.TryGetPropertyValue(paramName, out var node) && node != null
-                ? JsonSerializer.Deserialize(node, type, JsonOptions)
+                ? DeserializeValue(node, type)
                 : (p.HasDefaultValue ? p.DefaultValue : (type.IsValueType ? Activator.CreateInstance(type) : null));
         }).ToArray();
 
@@ -75,6 +75,25 @@ public sealed class MethodTool
             _taskResultGetter = Expression.Lambda<Func<Task, object?>>(
                 Expression.Convert(Expression.Property(Expression.Convert(p, method.ReturnType), "Result"), typeof(object)), p).Compile();
         }
+    }
+
+    // Primitive fast-path: JsonValue.GetValue<T> needs no serializer metadata, so tool
+    // invocation keeps working in trimmed/NativeAOT apps. Quoted numbers ("12") and all
+    // non-primitive types fall through to the reflection serializer (string-numbers rely
+    // on AllowReadingFromString in JsonOptions).
+    private static object? DeserializeValue(JsonNode node, Type type)
+    {
+        var t = Nullable.GetUnderlyingType(type) ?? type;
+        if (node is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String && t != typeof(string))
+            return JsonSerializer.Deserialize(node, type, JsonOptions);
+        if (t == typeof(string)) return node.GetValue<string>();
+        if (t == typeof(bool)) return node.GetValue<bool>();
+        if (t == typeof(int)) return node.GetValue<int>();
+        if (t == typeof(long)) return node.GetValue<long>();
+        if (t == typeof(double)) return node.GetValue<double>();
+        if (t == typeof(float)) return node.GetValue<float>();
+        if (t == typeof(decimal)) return node.GetValue<decimal>();
+        return JsonSerializer.Deserialize(node, type, JsonOptions);
     }
 
     public Tool ToTool() => new(Name, Description, Parameters, InvokeStreamingAsync, Metadata);

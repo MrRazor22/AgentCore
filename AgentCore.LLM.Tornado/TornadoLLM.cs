@@ -13,6 +13,7 @@ using LlmTornado.Chat;
 using LlmTornado.Chat.Models;
 using LlmTornado.ChatFunctions;
 using LlmTornado.Code;
+using LlmTornado.Code.Vendor;
 using LlmTornado.Responses.Events;
 
 namespace AgentCore.LLM.Tornado;
@@ -37,6 +38,22 @@ public sealed class TornadoLLM(TornadoApi api, ChatModel model) : ILLM
         if (string.IsNullOrWhiteSpace(baseUrl)) return new TornadoApi(provider, apiKey);
         var cleanUrl = baseUrl.TrimEnd('/');
         if (cleanUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) cleanUrl = cleanUrl[..^3];
+
+        // OpenCode Go (opencode.ai/zen/go) rejects requests without an
+        // x-opencode-session header ("MissingSessionID"). Send one stable id
+        // per TornadoLLM instance (per agent) via a custom endpoint provider.
+        if (cleanUrl.Contains("opencode.ai", StringComparison.OrdinalIgnoreCase))
+        {
+            var sessionId = Guid.NewGuid().ToString("N");
+            return new TornadoApi(new OpenAiEndpointProvider
+            {
+                Auth = new ProviderAuthentication(apiKey),
+                UrlResolver = (endpoint, url, ctx) => $"{cleanUrl}/v1/{{0}}{{1}}",
+                RequestResolver = (request, data, streaming) =>
+                    request.Headers.TryAddWithoutValidation("x-opencode-session", sessionId)
+            });
+        }
+
         return new TornadoApi(new Uri(cleanUrl + "/"), apiKey, provider);
     }
     public async IAsyncEnumerable<IMessageEvent> GenerateAsync(

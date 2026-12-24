@@ -68,13 +68,25 @@ public static class JsonSchemaExtensions
                 propSchema[JsonSchemaConstants.DescriptionKey] = descAttr.Description;
 
             if (prop.GetCustomAttribute<DefaultValueAttribute>() is { } dv)
-                propSchema[JsonSchemaConstants.DefaultKey] = JsonSerializer.SerializeToNode(dv.Value!);
+                propSchema[JsonSchemaConstants.DefaultKey] = dv.Value switch
+                {
+                    null => null,
+                    JsonNode n => n.DeepClone(),
+                    string s => JsonValue.Create(s),
+                    bool b => JsonValue.Create(b),
+                    int i => JsonValue.Create(i),
+                    long l => JsonValue.Create(l),
+                    double d => JsonValue.Create(d),
+                    float f => JsonValue.Create(f),
+                    decimal m => JsonValue.Create(m),
+                    _ => JsonSerializer.SerializeToNode(dv.Value!)
+                };
 
             props[prop.Name] = propSchema;
             bool isOptional = Nullable.GetUnderlyingType(prop.PropertyType) != null
                 || prop.GetCustomAttribute<DefaultValueAttribute>() != null
                 || new NullabilityInfoContext().Create(prop).WriteState == NullabilityState.Nullable;
-            if (!isOptional) required.Add(prop.Name);
+            if (!isOptional) required.Add(JsonValue.Create(prop.Name));
         }
 
         return new JsonSchemaBuilder()

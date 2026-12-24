@@ -1,7 +1,9 @@
+using System.Reflection;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Running;
 using AgentCore;
 using AgentCore.Context;
+using AgentCore.LLM.Chat;
 using AgentCore.Tool;
 using AgentCore.Tool.Tools;
 using Microsoft.Agents.AI;
@@ -12,6 +14,12 @@ namespace AgentCore.Benchmarks;
 public class Program
 {
     public static void Main(string[] args) => BenchmarkRunner.Run<AgentBenchmarks>();
+}
+
+public static class BenchmarkWeather
+{
+    [Tool("get_weather", "Gets the weather")]
+    public static string GetWeather(string city) => $"15C and sunny in {city}";
 }
 
 [MemoryDiagnoser]
@@ -25,7 +33,7 @@ public class AgentBenchmarks
     {
         // 1. AgentCore Setup
         var toolbox = new Toolbox([
-            new MethodTool("get_weather", "Gets the weather", (string city) => $"15C and sunny in {city}")
+            new MethodTool(typeof(BenchmarkWeather).GetMethod(nameof(BenchmarkWeather.GetWeather))!)
         ]);
         _agentCore = new Agent(new MockLLM(), toolbox: toolbox, context: new ChatContext());
 

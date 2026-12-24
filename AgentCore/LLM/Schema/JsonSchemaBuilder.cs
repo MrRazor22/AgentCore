@@ -45,7 +45,7 @@ public class JsonSchemaBuilder
         {
             if (!_schema.ContainsKey(JsonSchemaConstants.RequiredKey))
                 _schema[JsonSchemaConstants.RequiredKey] = new JsonArray();
-            ((JsonArray)_schema[JsonSchemaConstants.RequiredKey]!).Add(name);
+            ((JsonArray)_schema[JsonSchemaConstants.RequiredKey]!).Add(JsonValue.Create(name));
         }
         return this;
     }

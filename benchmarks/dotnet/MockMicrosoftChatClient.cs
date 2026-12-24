@@ -26,7 +26,7 @@ public sealed class MockMicrosoftChatClient : IChatClient
         return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "The weather in London is 15C and sunny.")]));
     }
 
-    public async IAsyncEnumerable<StreamingChatCompletionUpdate> GetStreamingResponseAsync(
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> chatMessages,
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -36,7 +36,7 @@ public sealed class MockMicrosoftChatClient : IChatClient
 
         if (_invocationCount++ % 2 == 0)
         {
-            yield return new StreamingChatCompletionUpdate
+            yield return new ChatResponseUpdate
             {
                 Role = ChatRole.Assistant,
                 Contents = [new FunctionCallContent("call_1", "get_weather", new Dictionary<string, object?> { ["city"] = "London" })]
@@ -44,10 +44,10 @@ public sealed class MockMicrosoftChatClient : IChatClient
         }
         else
         {
-            yield return new StreamingChatCompletionUpdate
+            yield return new ChatResponseUpdate
             {
                 Role = ChatRole.Assistant,
-                Text = "The weather in London is 15C and sunny."
+                Contents = [new TextContent("The weather in London is 15C and sunny.")]
             };
         }
     }
